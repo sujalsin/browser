@@ -311,6 +311,10 @@ trust** (unexpected email links, shady streaming or download sites).
   computer (`smb:`, `afp:`, `vnc:`, `ssh:` …) or open local help pages and scripts are refused
   outright, as is anything asked for by content embedded in a page.
 - **Links handed over by other apps** are only opened if they are web addresses.
+- **A website cannot grab the window.** Sites written for their own desktop app mark their header
+  as a "drag the window" area. Chrome ignores that on ordinary pages; this browser's engine would
+  obey it, and buttons in that area would do nothing (ChatGPT's search and sidebar buttons). The
+  marking is switched off for every page.
 - **Extensions**: only from the Chrome Web Store, and adding one first shows what it will be able
   to read. Private windows run without extensions.
 - **Saved passwords** are stored encrypted with a key in the macOS keychain, filled in only after
