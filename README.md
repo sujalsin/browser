@@ -202,6 +202,18 @@ They are compiled on a background thread and cached, so they don't slow down sta
 - **Cheap UI updates.** The sidebar redraws at most every 50 ms, however busy the pages are.
 - **Memory guard.** At most ~2 pages per GB of RAM stay loaded (16 on an 8 GB Mac); beyond that the
   least recently used tabs sleep early. Tabs playing audio or with typed text are never touched.
+- **Tabs sleep when memory actually runs low** (Settings → Tabs & Performance, on by default). A
+  slow Mac is mostly a Mac that is out of memory and swapping. Once a minute the browser asks macOS
+  for its own verdict, which counts every app: on a *warning* the older half of the background tabs
+  sleeps, on *critical* all of them. It also trims itself when it alone takes more than 45% of the
+  Mac's memory, oldest tabs first, until it is back under 38%. While memory is fine nothing is done.
+- **Less work per request.** Blocking ads means every request passes through the browser on its way
+  out. Two of the three stops on that route (adjusting headers) are now made by pages and frames
+  only, not by every image and script: 10% less work for the browser and a 14% faster load on a
+  page with 500 requests, measured. The stop that remains is the ad-block decision itself.
+- **The Shields count costs nothing in the background.** A page blocking dozens of requests a
+  second used to refresh the sidebar 20 times a second, even from a background tab. Now only the
+  tab on screen does, about three times a second.
 - **Task Manager** (Window → Task Manager) shows memory and CPU per tab, with a Sleep button.
 - **Shields** (above) are the biggest win: ads and trackers are most of a page's CPU use.
 - **Idle means idle.** With nothing happening the browser's own process uses no measurable CPU.

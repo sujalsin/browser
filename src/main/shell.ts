@@ -1,4 +1,5 @@
 import { BrowserWindow, Menu, WebContentsView, app, clipboard, components, dialog, nativeTheme, screen, session, shell as electronShell, systemPreferences, type WebContents } from 'electron'
+import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { homedir, totalmem } from 'node:os'
@@ -57,6 +58,7 @@ import type { Downloads } from './downloads'
 import { forgetPartitionPermissions, forgetPermission } from './permissions'
 import { pagePreferences } from './page-prefs'
 import { lockInterface } from './interface-guard'
+import { parsePressure, tabsToSleep, type Pressure } from '../shared/memory-guard'
 import type { EngineCheck } from './engine-check'
 import { engineUpdateDue } from '../shared/engine'
 import { isOpenableLink } from '../shared/interface-url'
@@ -79,6 +81,20 @@ const NEW_TAB_TITLE = 'New Tab'
 /** How often the sidebar UI is refreshed at most. Keeps busy pages cheap. */
 const EMIT_INTERVAL_MS = 50
 const SLEEP_CHECK_MS = 60_000
+
+/**
+ * What macOS says about memory right now: it weighs every app, compression and
+ * swap, which no figure the browser could compute would. One tiny system
+ * command a minute. Other systems: always "normal".
+ */
+function readSystemPressure(): Promise<Pressure> {
+  if (process.platform !== 'darwin') return Promise.resolve('normal')
+  return new Promise((resolve) => {
+    execFile('/usr/sbin/sysctl', ['-n', 'kern.memorystatus_vm_pressure_level'], { timeout: 2000 }, (err, out) => resolve(err ? 'normal' : parsePressure(out)))
+  })
+}
+/** How often the Shields count of the visible tab is refreshed while its page loads. */
+const BLOCKED_COUNT_INTERVAL_MS = 300
 /**
  * How many pages may stay loaded at once before the least recently used ones
  * are put to sleep early: about 2 per GB of RAM (16 on an 8 GB Mac).
@@ -142,6 +158,7 @@ export class BrowserShell {
   /** True while registering a view with the extension system (see createView). */
   registeringTab = false
   private emitTimer: NodeJS.Timeout | null = null
+  private blockedTimer: NodeJS.Timeout | null = null
   private lastEmit = 0
   private peek = false
   /** Back/forward history of sleeping tabs, so waking them keeps it. */
@@ -218,7 +235,15 @@ export class BrowserShell {
           const rt = this.runtime[id]
           if (rt) {
             rt.blocked++
-            this.emit(false)
+            // The count is only shown for the tab you are looking at, and a busy
+            // page blocks dozens of requests a second: a tab in the background
+            // tells the sidebar nothing, the visible one a few times a second.
+            if ((id === this.state.activeTabId || this.attached.includes(id)) && !this.blockedTimer) {
+              this.blockedTimer = setTimeout(() => {
+                this.blockedTimer = null
+                this.emit(false)
+              }, BLOCKED_COUNT_INTERVAL_MS)
+            }
           }
           return
         }
@@ -277,6 +302,7 @@ export class BrowserShell {
       for (const req of this.authQueue.splice(0)) req.callback()
       if (this.findView && !this.findView.webContents.isDestroyed()) this.findView.webContents.close()
       if (this.emitTimer) clearTimeout(this.emitTimer)
+      if (this.blockedTimer) clearTimeout(this.blockedTimer)
       // Tab views are not owned by the window; tear them down explicitly.
       for (const id of [...this.views.keys()]) this.unload(id)
       if (this.overlay && !this.overlay.webContents.isDestroyed()) this.overlay.webContents.close()
@@ -826,6 +852,62 @@ export class BrowserShell {
     }
     this.sleepOverBudget()
     this.emit(false)
+    void this.memoryGuard()
+  }
+
+  /** Background tabs that may be put to sleep: not on screen, not playing sound, no typed text. */
+  private sleepable(): { id: string; view: WebContentsView; tab: Tab }[] {
+    const out: { id: string; view: WebContentsView; tab: Tab }[] = []
+    for (const [id, view] of this.views) {
+      const tab = this.tab(id)
+      if (!tab || id === this.state.activeTabId || this.attached.includes(id)) continue
+      if (this.runtime[id]?.audible || this.typedIn.has(id) || view.webContents.isCurrentlyAudible()) continue
+      out.push({ id, view, tab })
+    }
+    return out
+  }
+
+  /** macOS's verdict on memory. A property so the automated tests can stand in for it. */
+  readPressure: () => Promise<Pressure> = readSystemPressure
+
+  /** Memory used per process (MB), and by the browser as a whole. Also replaceable in tests. */
+  readMemory: () => { byPid: Map<number, number>; browserMB: number; totalMB: number } = () => {
+    const byPid = new Map<number, number>()
+    let browserMB = 0
+    for (const p of app.getAppMetrics()) {
+      const mb = p.memory.workingSetSize / 1024
+      byPid.set(p.pid, mb)
+      browserMB += mb
+    }
+    return { byPid, browserMB, totalMB: totalmem() / 2 ** 20 }
+  }
+
+  private guarding = false
+
+  /**
+   * Sleep tabs when memory is actually short (see shared/memory-guard.ts).
+   * Runs with the once-a-minute sleep check; does nothing while memory is fine.
+   */
+  async memoryGuard(): Promise<string[]> {
+    if (!this.state.settings.memorySaver || this.guarding || this.win.isDestroyed()) return []
+    this.guarding = true
+    try {
+      // Nothing that could sleep: no need to ask anyone anything.
+      if (!this.sleepable().length) return []
+      const pressure = await this.readPressure()
+      if (this.win.isDestroyed()) return []
+      const memory = this.readMemory()
+      const candidates = this.sleepable().map(({ id, view, tab }) => ({ id, lastActiveAt: tab.lastActiveAt, memoryMB: memory.byPid.get(view.webContents.getOSProcessId()) ?? 0 }))
+      const ids = tabsToSleep({ pressure, browserMB: memory.browserMB, totalMB: memory.totalMB, candidates, now: Date.now() })
+      for (const id of ids) this.unload(id, true)
+      if (ids.length) this.emit(false)
+      return ids
+    } catch (err) {
+      console.warn('Memory check failed:', err instanceof Error ? err.message : err)
+      return []
+    } finally {
+      this.guarding = false
+    }
   }
 
   /**
@@ -2275,6 +2357,7 @@ export class BrowserShell {
     if (typeof patch.translateTo === 'string' && patch.translateTo in LANGUAGES) clean.translateTo = patch.translateTo
     if (typeof patch.autoPip === 'boolean') clean.autoPip = patch.autoPip
     if (typeof patch.savePasswords === 'boolean') clean.savePasswords = patch.savePasswords
+    if (typeof patch.memorySaver === 'boolean') clean.memorySaver = patch.memorySaver
     if (typeof patch.checkEngineUpdates === 'boolean') clean.checkEngineUpdates = patch.checkEngineUpdates
     if (Object.keys(clean).length) this.updateSettings(clean)
   }

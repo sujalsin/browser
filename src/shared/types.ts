@@ -210,6 +210,8 @@ export interface Settings {
   savePasswords: boolean
   /** Look once a day for a newer engine (Chromium security fixes). */
   checkEngineUpdates: boolean
+  /** Put background tabs to sleep when the computer runs short of memory. */
+  memorySaver: boolean
 }
 
 /** What the UI receives. */

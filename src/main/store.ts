@@ -39,6 +39,7 @@ function defaultState(): PersistedState {
       autoPip: true,
       savePasswords: true,
       checkEngineUpdates: true,
+      memorySaver: true,
     },
     shields: {
       enabled: true,

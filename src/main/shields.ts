@@ -355,7 +355,9 @@ export class Shields {
       )
     })
 
-    ses.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, (details, callback) => {
+    // Only pages and frames: the one thing done here is adding a content policy to
+    // a document, so images, scripts and the rest need not make the trip.
+    ses.webRequest.onHeadersReceived({ urls: ['<all_urls>'], types: ['mainFrame', 'subFrame'] }, (details, callback) => {
       const engine = this.engine
       const pageUrl = details.resourceType === 'mainFrame' ? details.url : details.webContents?.getURL()
       if (!engine || !this.activeFor(pageUrl)) return callback({})
