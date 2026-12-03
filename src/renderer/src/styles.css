@@ -264,6 +264,12 @@ button:focus-visible {
   -webkit-app-region: drag;
 }
 
+/* See covered() in App.tsx: nothing drags the window from underneath a floating layer. */
+.window.covered .sidebar-top,
+.window.covered .drag-strip {
+  -webkit-app-region: no-drag;
+}
+
 /* Room for the macOS window buttons (none in full screen, none on other systems). */
 .traffic-light-space {
   width: 72px;

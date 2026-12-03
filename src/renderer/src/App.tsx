@@ -13,6 +13,17 @@ export function rootClass(state: UIState): string {
   return `${state.platform} ${state.fullscreen ? 'fullscreen' : ''} ${space?.private ? 'private' : ''} ${space?.gradient ? 'gradient' : ''}`
 }
 
+/**
+ * Is something of the browser's floating over the window (command bar, Library,
+ * Peek, a password question)? A "drag the window" area keeps working through
+ * whatever is drawn on top of it, so while that is the case the window's own
+ * drag areas are switched off: a button of the floating layer that happens to
+ * lie over one would otherwise move the window instead of being pressed.
+ */
+function covered(state: UIState): boolean {
+  return !!(state.commandBar || state.library || state.preview || state.auth)
+}
+
 /** CSS variables shared by the window UI and the overlay. */
 export function themeStyle(state: UIState): CSSProperties {
   const space = state.spaces.find((s) => s.id === state.activeSpaceId) ?? state.spaces[0]
@@ -35,7 +46,7 @@ export function App() {
   if (!state) return null
   const hidden = !state.sidebarVisible && !state.htmlFullscreen
   return (
-    <div className={`window ${rootClass(state)}`} style={themeStyle(state)}>
+    <div className={`window ${rootClass(state)} ${covered(state) ? 'covered' : ''}`} style={themeStyle(state)}>
       {state.sidebarVisible && !state.htmlFullscreen && <Sidebar state={state} />}
       {/* Sidebar hidden: hovering the left edge slides it in over the page. */}
       {hidden && <div className="edge-reveal" onMouseEnter={() => dispatch({ type: 'sidebar.peek', open: true })} />}
