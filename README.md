@@ -47,8 +47,13 @@ npm run update
 
 `npm run update -- --engine` also moves to the newest engine first (Chromium security fixes),
 `-- --no-pull` builds what is here, `-- --dry-run` only lists the steps. (npm needs that `--`
-before a script's own options.) Changes npm itself made to `package.json` and
-`package-lock.json` are carried over the update; changes of your own to the code stop it. macOS may ask once for
+before a script's own options.) A newer engine you moved to yourself
+is carried over the update; changes of your own to the code stop it.
+
+**Don't run `npm audit fix --force` in this project.** It "fixes" warnings by swapping the build
+tools for other versions (it replaces electron-builder 26 with 24), and the app then no longer
+builds. `npm run update` notices this and puts the project's versions back; by hand it is
+`git checkout -- package.json package-lock.json` followed by `npm install`. macOS may ask once for
 the keychain afterwards: choose *Always Allow* (see *Keep it secure*).
 
 ## Install Bitwarden

@@ -9,7 +9,7 @@
 // The browser is closed just before it is replaced and opened again afterwards;
 // your tabs come back as they were.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, statSync, accessSync, constants } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync, accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -54,37 +54,75 @@ const arch = process.arch === 'arm64' || translated ? 'arm64' : 'x64'
 console.log(`Updating the browser for this Mac (${arch === 'arm64' ? 'Apple Silicon' : 'Intel'}).`)
 
 // 1. Newest code.
-if (!flags.has('--no-pull')) {
-  say('Getting the newest version')
-  const changed = out('git', ['status', '--porcelain', '--untracked-files=no'])
-  const files = out('git', ['diff', '--name-only', 'HEAD']).split('\n').filter(Boolean)
-  // npm rewrites these two by itself (installing, moving to a newer engine). They
-  // are not "your changes": set them aside, get the new version, put them back.
-  const NPM_FILES = ['package.json', 'package-lock.json']
-  const onlyNpmFiles = files.length > 0 && files.every((f) => NPM_FILES.includes(f))
-  if (files.length && !onlyNpmFiles && !dry) {
-    fail(`You have changes of your own in the project:\n${changed}\n\nCommit them, or build what is here with:\n\n  npm run update -- --no-pull\n\n(mind the "--" in the middle).`)
-  }
-  if (onlyNpmFiles && !dry) {
-    console.log(`  Setting aside what npm changed in ${files.join(' and ')} while the new version comes in.`)
-    run('git', ['stash', 'push', '--quiet', '--', ...files])
-    run('git', ['pull', '--ff-only'])
-    const back = spawnSync('git', ['stash', 'pop', '--quiet'], { cwd: root, encoding: 'utf8' })
-    if (back.status === 0) {
-      console.log('  …and put back.')
-    } else {
-      // The new version changed the same lines. The new version wins; the old lines stay in the stash.
-      run('git', ['checkout', 'HEAD', '--', ...files])
-      console.log(
-        '  They did not fit the new version, so the new version is used.\n' +
-          '  (If you had moved to a newer engine yourself, add --engine to do that again:  npm run update -- --engine)\n' +
-          '  The old lines are kept: "git stash list" shows them, "git stash drop" throws them away.',
-      )
+const NPM_FILES = ['package.json', 'package-lock.json']
+const changedFiles = () => out('git', ['diff', '--name-only', 'HEAD']).split('\n').filter(Boolean)
+
+/**
+ * Packages whose version in package.json differs from what the project is made
+ * for. The engine ("electron") is left out: moving to a newer one is the one
+ * change you are meant to make yourself (npm run engine:update).
+ */
+function strayPackages() {
+  const deps = (text) => {
+    try {
+      const p = JSON.parse(text)
+      return { ...p.dependencies, ...p.devDependencies }
+    } catch {
+      return {}
     }
-  } else {
-    run('git', ['pull', '--ff-only'])
   }
+  const wanted = deps(out('git', ['show', 'HEAD:package.json']))
+  const here = deps(readFileSync(join(root, 'package.json'), 'utf8'))
+  return Object.keys({ ...wanted, ...here })
+    .filter((name) => name !== 'electron' && wanted[name] !== here[name])
+    .map((name) => `    ${name}: ${here[name] ?? '(removed)'} here, the project needs ${wanted[name] ?? '(not used)'}`)
 }
+
+/**
+ * npm rewrites package.json and package-lock.json by itself. Two very
+ * different cases:
+ *  - only the engine line (or the lock file) changed: keep it across the update;
+ *  - other packages changed version (what `npm audit fix --force` does: it
+ *    "fixes" warnings by installing versions this project does not build
+ *    with): put the project's versions back. Yours are kept in the stash.
+ */
+function settleNpmFiles(pull) {
+  const files = changedFiles()
+  const mine = files.filter((f) => !NPM_FILES.includes(f))
+  if (mine.length && pull && !dry) {
+    fail(`You have changes of your own in the project:\n${mine.map((f) => `  ${f}`).join('\n')}\n\nCommit them, or build what is here with:\n\n  npm run update -- --no-pull\n\n(mind the "--" in the middle).`)
+  }
+  const npmFiles = files.filter((f) => NPM_FILES.includes(f))
+  if (!npmFiles.length || dry) return pull && run('git', ['pull', '--ff-only'])
+
+  const stray = strayPackages()
+  if (stray.length) {
+    console.log(
+      `  package.json asks for versions of the build tools that this project does not build with:\n${stray.join('\n')}\n` +
+        '  (This is what "npm audit fix --force" leaves behind.) Putting the project\'s versions back.\n' +
+        '  Yours are kept: "git stash list" shows them, "git stash drop" throws them away.',
+    )
+    run('git', ['stash', 'push', '--quiet', '--', ...npmFiles])
+    if (pull) run('git', ['pull', '--ff-only'])
+    return
+  }
+  if (!pull) return
+  console.log(`  Setting aside what npm changed in ${npmFiles.join(' and ')} while the new version comes in.`)
+  run('git', ['stash', 'push', '--quiet', '--', ...npmFiles])
+  run('git', ['pull', '--ff-only'])
+  const back = spawnSync('git', ['stash', 'pop', '--quiet'], { cwd: root, encoding: 'utf8' })
+  if (back.status === 0) return console.log('  …and put back.')
+  // The new version changed the same lines. The new version wins; the old lines stay in the stash.
+  run('git', ['checkout', 'HEAD', '--', ...npmFiles])
+  console.log(
+    '  They did not fit the new version, so the new version is used.\n' +
+      '  (If you had moved to a newer engine yourself, add --engine to do that again:  npm run update -- --engine)\n' +
+      '  The old lines are kept: "git stash list" shows them, "git stash drop" throws them away.',
+  )
+}
+
+say(flags.has('--no-pull') ? 'Checking the project' : 'Getting the newest version')
+settleNpmFiles(!flags.has('--no-pull'))
 if (flags.has('--only-pull')) process.exit(0)
 
 // 2. What the project needs (quick when nothing changed).
@@ -93,6 +131,23 @@ run('npm', ['install', '--no-audit', '--no-fund'])
 if (flags.has('--engine')) {
   say('Moving to the newest engine')
   run('node', ['scripts/update-engine.mjs'])
+}
+
+// The build tool must be the one this project is made for: an older one fetches
+// the engine from an address that does not exist and cannot harden the app.
+if (!dry) {
+  let builder = ''
+  try {
+    builder = JSON.parse(readFileSync(join(root, 'node_modules', 'electron-builder', 'package.json'), 'utf8')).version
+  } catch {
+    // not installed at all
+  }
+  if (!(Number(builder.split('.')[0]) >= 26)) {
+    fail(
+      `The build tool installed here is electron-builder ${builder || '(missing)'}; this project needs 26 or newer.\n` +
+        'Put the project\'s own versions back and try again:\n\n  git checkout -- package.json package-lock.json\n  npm install\n  npm run update',
+    )
+  }
 }
 
 // 3. Build the app only (no disk image: quicker, and nothing to drag).

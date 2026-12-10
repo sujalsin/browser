@@ -44,6 +44,12 @@ function vmpSign(appOutDir) {
  * signature below and before code-signing, both of which seal the result.
  */
 async function harden(context) {
+  if (typeof context.packager.addElectronFuses !== 'function') {
+    throw new Error(
+      'The installed electron-builder is too old for this project (it needs 26 or newer).\n' +
+        'Put the project\'s own versions back:  git checkout -- package.json package-lock.json && npm install',
+    )
+  }
   const { FuseVersion, FuseV1Options } = await import('@electron/fuses')
   await context.packager.addElectronFuses(context, {
     version: FuseVersion.V1,
