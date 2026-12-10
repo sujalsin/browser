@@ -1,4 +1,4 @@
-import { BrowserWindow, Menu, WebContentsView, app, clipboard, components, dialog, nativeTheme, screen, session, shell as electronShell, systemPreferences, type WebContents } from 'electron'
+import { BrowserWindow, ClipboardItem, Menu, WebContentsView, app, clipboard, components, dialog, nativeTheme, screen, session, shell as electronShell, systemPreferences, type WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { readFile, stat, writeFile } from 'node:fs/promises'
@@ -317,6 +317,7 @@ export class BrowserShell {
       if (this.findView && !this.findView.webContents.isDestroyed()) this.findView.webContents.close()
       if (this.emitTimer) clearTimeout(this.emitTimer)
       if (this.blockedTimer) clearTimeout(this.blockedTimer)
+      if (this.noticeTimer) clearTimeout(this.noticeTimer)
       // Tab views are not owned by the window; tear them down explicitly.
       for (const id of [...this.views.keys()]) this.unload(id)
       if (this.overlay && !this.overlay.webContents.isDestroyed()) this.overlay.webContents.close()
@@ -415,6 +416,7 @@ export class BrowserShell {
       splitDragging: this.splitDragging,
       auth: this.authQueue[0] ? { host: this.authQueue[0].host, realm: this.authQueue[0].realm, isProxy: this.authQueue[0].isProxy } : null,
       hoverUrl: this.hoverUrl,
+      notice: this.notice,
       loginsRev: this.loginsRev,
       media: this.media,
       switcher: this.switcher
@@ -1842,6 +1844,44 @@ export class BrowserShell {
   copyUrl() {
     const tab = this.activeTab()
     if (tab) clipboard.writeText(tab.url)
+  }
+
+  /** A short message in the address field ("Captured…"), gone again after a moment. */
+  private notice = ''
+  private noticeTimer: NodeJS.Timeout | null = null
+
+  private flash(text: string, ms = 2800) {
+    this.notice = text
+    if (this.noticeTimer) clearTimeout(this.noticeTimer)
+    this.noticeTimer = setTimeout(() => {
+      this.notice = ''
+      this.noticeTimer = null
+      if (!this.win.isDestroyed()) this.emit(false)
+    }, ms)
+    this.emit(false)
+  }
+
+  /** ⇧⌘2: a picture of the page as you see it, on the clipboard and in Downloads. */
+  async capturePage(): Promise<string | null> {
+    const wc = this.activeWebContents()
+    const tab = this.activeTab()
+    if (!wc || !tab) return null
+    try {
+      const image = await wc.capturePage()
+      if (image.isEmpty()) throw new Error('nothing on screen to capture')
+      const png = image.toPNG()
+      await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
+      const stamp = new Date().toLocaleString('sv').replace(' ', ' at ').replace(/:/g, '.')
+      const site = (displayHost(tab.url) || 'page').replace(/[^a-z0-9.-]+/gi, '-').slice(0, 60)
+      const path = join(app.getPath('downloads'), `${site} ${stamp}.png`)
+      await writeFile(path, png, { flag: 'wx' })
+      this.flash('Captured: copied, and saved to Downloads')
+      return path
+    } catch (err) {
+      this.flash('The page couldn’t be captured')
+      console.warn('Capture failed:', err instanceof Error ? err.message : err)
+      return null
+    }
   }
 
   // ───────────────────────────── command bar ─────────────────────────────

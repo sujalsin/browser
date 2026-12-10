@@ -106,6 +106,7 @@ export function installMenu(getShell: () => BrowserShell | null): void {
         { type: 'separator' },
         { label: 'Copy URL', accelerator: 'CmdOrCtrl+Shift+C', click: withShell((s) => s.copyUrl()) },
         { label: 'Print…', accelerator: 'CmdOrCtrl+P', click: withShell((s) => s.print()) },
+        { label: 'Capture Page', accelerator: 'CmdOrCtrl+Shift+2', click: withShell((s) => void s.capturePage()) },
         { type: 'separator' },
         { label: 'History', accelerator: 'CmdOrCtrl+Y', click: withShell((s) => s.openLibrary('history')) },
         { label: 'Downloads', accelerator: 'CmdOrCtrl+Shift+J', click: withShell((s) => s.openLibrary('downloads')) },

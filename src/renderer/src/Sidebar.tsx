@@ -324,7 +324,9 @@ function AddressField({ state, active, rt }: { state: UIState; active?: Tab; rt?
         </button>
       )}
       <button className="url-main" title="Edit URL (⌘L)" onClick={() => dispatch({ type: 'commandBar.open', mode: active ? 'edit' : 'new' })}>
-        {active && state.hoverUrl ? (
+        {state.notice ? (
+          <span className="url-text notice">{state.notice}</span>
+        ) : active && state.hoverUrl ? (
           // Hovering a link: show where it goes (Chrome's status bubble, without an extra view).
           <span className="url-text hover" title={state.hoverUrl}>
             → {state.hoverUrl.replace(/^https?:\/\/(www\.)?/, '')}

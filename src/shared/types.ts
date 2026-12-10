@@ -254,6 +254,8 @@ export interface UIState extends PersistedState {
   hoverUrl: string
   /** Goes up whenever the saved passwords change. */
   loginsRev: number
+  /** A short message for the address field, shown for a moment. */
+  notice: string
   /** ⌃Tab is being held: the tabs offered, most recently used first, and which is highlighted. */
   switcher: { index: number; tabs: { id: string; title: string; url: string; favicon?: string }[] } | null
   /** The tab the play/pause controls act on (playing, or paused from the browser), if any. */

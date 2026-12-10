@@ -971,6 +971,11 @@ browser-action-list::part(action):hover {
 
 /* Footer: Library and downloads, the spaces, new space */
 
+.url-text.notice {
+  color: var(--accent);
+  font-weight: 550;
+}
+
 /* Sound from a tab in the background. */
 .now-playing {
   display: flex;

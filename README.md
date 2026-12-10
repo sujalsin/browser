@@ -36,6 +36,19 @@ to another Mac (AirDrop etc.) and macOS says it is damaged or can't be opened, r
 
 To make it your default browser: System Settings → Desktop & Dock → Default web browser.
 
+### Updating: one command
+
+Once the app is installed, this brings it up to date (newest code, build for this Mac, replace
+the app where it is installed, open it again; your tabs come back as they were):
+
+```bash
+npm run update
+```
+
+`npm run update -- --engine` also moves to the newest engine first (Chromium security fixes),
+`-- --no-pull` builds what is here, `-- --dry-run` only lists the steps. macOS may ask once for
+the keychain afterwards: choose *Always Allow* (see *Keep it secure*).
+
 ## Install Bitwarden
 
 Extensions menu → **Install Bitwarden**, then click **Add to Chrome** on the Web Store page.
@@ -57,8 +70,11 @@ The Bitwarden button appears under the address pill in the sidebar.
 | ⌃1–⌃9 | Go to space N |
 | ⌘⌥← / ⌘⌥→ | Previous / next space |
 | ⌘1–⌘9 | Go to tab N (⌘9 = last tab) |
-| ⌃Tab / ⌃⇧Tab, ⌥⌘↓ / ⌥⌘↑ | Next / previous tab |
+| ⌃Tab / ⌃⇧Tab | Recent tabs: tap to flip to the previous tab, hold ⌃ and tap Tab to go further back |
+| ⌥⌘↓ / ⌥⌘↑ | Next / previous tab in the sidebar |
 | ⌘[ / ⌘] / ⌘R | Back / forward / reload |
+| Two-finger swipe | Back / forward (when the page has nothing to scroll that way) |
+| ⇧⌘2 | Capture the page: copied, and saved to Downloads |
 | ⌘= / ⌘- / ⌘0 | Zoom in / out / reset |
 | ⌘F / ⌘G / ⇧⌘G | Find in page / next / previous |
 | ⌃⇧= / ⌃⇧- | Split view with a new tab / exit split view |
@@ -114,6 +130,26 @@ over the page, like Arc.
   their colors), pinned tabs, folders, Today tabs and Favorites, plus 90 days of browsing history.
   Arc profiles become separate profiles here. Passwords and cookies aren't imported (Bitwarden
   has your passwords).
+
+## Everyday workflow
+
+- **Recent tabs (⌃Tab).** Tabs come in the order you last used them, as with ⌘Tab for apps. A
+  card shows where you are while ⌃ is held; let go to switch, Esc to stay.
+- **Swipe back and forward** with two fingers on the trackpad. An arrow slides in from the edge
+  and the step is taken at the end of the swipe. Areas that scroll sideways themselves, and
+  pages that handle the gesture (maps), keep it. Follows macOS's "Swipe between pages" setting.
+- **Touch Bar** (MacBook Pro 2016–2020): back, forward, reload, the site you are on (tap to edit
+  the address), new tab, and the tabs of the current space to flick through. While a tab plays
+  sound, a Pause/Play button appears.
+- **Now playing.** When a tab you are not looking at makes sound, the sidebar shows which one,
+  with pause/play, mute, and a click to go there.
+- **Links go to the right space.** Settings → General → *Send links from other apps to a space*:
+  name a site and a space, and links to that site from Mail, Slack or a terminal open there.
+- **Move your setup to another Mac.** Settings → General → *Export…* writes your spaces, pinned
+  tabs, folders, favorites, Boosts, link rules and settings to one file; *Import…* on the other
+  Mac adds them as new spaces. Sign-ins and passwords are not in the file (passwords have their
+  own export in Library → Passwords).
+- **Capture the page (⇧⌘2)**: a picture of what you see, on the clipboard and in Downloads.
 
 ## Polish
 
