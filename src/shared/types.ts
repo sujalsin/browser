@@ -251,6 +251,8 @@ export interface UIState extends PersistedState {
   hoverUrl: string
   /** Goes up whenever the saved passwords change. */
   loginsRev: number
+  /** ⌃Tab is being held: the tabs offered, most recently used first, and which is highlighted. */
+  switcher: { index: number; tabs: { id: string; title: string; url: string; favicon?: string }[] } | null
   /** The tab the play/pause controls act on (playing, or paused from the browser), if any. */
   media: { tabId: string; playing: boolean } | null
   /** A newer engine worth rebuilding on (e.g. "45.3.0"), or null. */
@@ -374,6 +376,8 @@ export type Action =
   | { type: 'split.swap'; id: string }
   | { type: 'split.resize'; id: string; ratio: number }
   | { type: 'split.drag'; active: boolean }
+  | { type: 'switcher.pick'; id: string }
+  | { type: 'switcher.cancel' }
   | { type: 'preview.close' }
   | { type: 'preview.toTab' }
   | { type: 'preview.back' }

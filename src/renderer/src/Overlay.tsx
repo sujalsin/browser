@@ -21,6 +21,8 @@ export function Overlay() {
         <AuthPrompt key={`${state.auth.host}|${state.auth.realm}`} state={state} />
       ) : state.splitDragging ? (
         <SplitDragSurface state={state} />
+      ) : state.switcher ? (
+        <TabSwitcher state={state} />
       ) : state.commandBar ? (
         <CommandBar state={state} />
       ) : state.library ? (
@@ -30,6 +32,40 @@ export function Overlay() {
       ) : state.peek ? (
         <PeekSidebar state={state} />
       ) : null}
+    </div>
+  )
+}
+
+const switcherTitle = (tab: { title: string; url: string }) => (tab.title && tab.title !== tab.url ? tab.title : displayHost(tab.url) || 'New Tab')
+
+/** ⌃Tab held down: your recent tabs, the highlighted one is where letting go takes you. */
+function TabSwitcher({ state }: { state: Parameters<typeof Sidebar>[0]['state'] }) {
+  const sw = state.switcher!
+  return (
+    <div className="switcher-backdrop" onMouseDown={(e) => e.target === e.currentTarget && dispatch({ type: 'switcher.cancel' })}>
+      <div className="switcher" role="listbox" aria-label="Recent tabs">
+        {sw.tabs.map((tab, i) => (
+          <button key={tab.id} role="option" aria-selected={i === sw.index} className={`switcher-row ${i === sw.index ? 'on' : ''}`} onClick={() => dispatch({ type: 'switcher.pick', id: tab.id })}>
+            <Favicon src={tab.favicon} url={tab.url} />
+            <span className="switcher-title">{switcherTitle(tab)}</span>
+            {switcherTitle(tab) !== displayHost(tab.url) && <span className="switcher-host">{displayHost(tab.url)}</span>}
+          </button>
+        ))}
+        <footer className="switcher-keys">
+          <span>
+            <kbd>Tab</kbd> next
+          </span>
+          <span>
+            <kbd>⇧ Tab</kbd> back
+          </span>
+          <span>
+            let go of <kbd>⌃</kbd> to switch
+          </span>
+          <span>
+            <kbd>Esc</kbd> stay
+          </span>
+        </footer>
+      </div>
     </div>
   )
 }

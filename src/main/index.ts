@@ -257,6 +257,11 @@ async function start() {
     if (!shell || !shell.isUIWebContents(event.sender) || !fromInterface(event, rendererUrl) || !q || typeof q.type !== 'string') return null
     return shell.query(q)
   })
+  // Key events of every view (pages, sidebar, overlay), for the one thing that
+  // has to hear a key being let go wherever the keyboard happens to be: ⌃Tab.
+  app.on('web-contents-created', (_event, wc) => {
+    wc.on('before-input-event', (_e, input) => shell?.keyEvent(input))
+  })
   // Two-finger swipe, reported by the page it happened in.
   ipcMain.on(SWIPE_CHANNEL, (event, direction: unknown) => {
     if (shell && isSwipeDirection(direction)) shell.swipe(event.sender, direction)

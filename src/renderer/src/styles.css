@@ -2172,6 +2172,94 @@ kbd {
 
 /* ───────────── Peek (link preview) ───────────── */
 
+/* ───────────── ⌃Tab switcher ───────────── */
+
+.switcher-backdrop {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+}
+
+/*
+ * A quick ⌃Tab tap is over before the card would be read: it only appears if ⌃
+ * is still held a moment later, so flipping between two tabs shows nothing.
+ */
+.switcher {
+  width: min(460px, calc(100vw - 32px));
+  padding: 6px;
+  background: var(--panel);
+  border: 0.5px solid var(--panel-border);
+  border-radius: 16px;
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  animation: switcher-in 90ms ease-out 130ms forwards;
+}
+
+@keyframes switcher-in {
+  from {
+    opacity: 0;
+    transform: scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.switcher-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 38px;
+  padding: 0 10px;
+  border-radius: 10px;
+  text-align: left;
+  color: var(--text);
+}
+
+.switcher-row.on {
+  background: var(--accent);
+  color: #fff;
+}
+
+.switcher-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.switcher-host {
+  font-size: 12px;
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.switcher-row.on .switcher-host {
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.switcher-keys {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
+  padding: 8px 10px 4px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+}
+
+.switcher-keys kbd {
+  font: inherit;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--hover);
+}
+
 .preview-backdrop {
   position: fixed;
   inset: 0;

@@ -59,6 +59,7 @@ import { forgetPartitionPermissions, forgetPermission } from './permissions'
 import { pagePreferences } from './page-prefs'
 import { lockInterface } from './interface-guard'
 import { BrowserTouchBar } from './touch-bar'
+import { stepSwitcher, switcherOrder } from '../shared/tab-switcher'
 import type { TouchBarInput } from '../shared/touch-bar'
 import { parsePressure, tabsToSleep, type Pressure } from '../shared/memory-guard'
 import type { EngineCheck } from './engine-check'
@@ -320,6 +321,8 @@ export class BrowserShell {
     })
     this.win.webContents.on('did-finish-load', () => this.emitNow())
     this.sleepTimer = setInterval(() => this.sleepIdleTabs(), SLEEP_CHECK_MS)
+    // ⌃ let go while another app is in front would never be heard: settle the switcher now.
+    this.win.on('blur', () => this.endSwitcher())
     // Three-finger swipe (when macOS is set to swipe between pages that way).
     this.win.on('swipe', (_e, direction) => {
       const wc = this.activeWebContents()
@@ -411,6 +414,15 @@ export class BrowserShell {
       hoverUrl: this.hoverUrl,
       loginsRev: this.loginsRev,
       media: this.media,
+      switcher: this.switcher
+        ? {
+            index: this.switcher.index,
+            tabs: this.switcher.ids.map((id) => {
+              const tab = this.tab(id)
+              return { id, title: tab?.title ?? '', url: tab?.url ?? '', favicon: tab?.favicon }
+            }),
+          }
+        : null,
       engineUpdate: this.engine ? engineUpdateDue(this.engine.info) : null,
     }
   }
@@ -430,7 +442,7 @@ export class BrowserShell {
   }
 
   private overlayVisible() {
-    return !!this.overlay && (!!this.commandBar || this.peek || !!this.library || this.splitDragging || !!this.preview || this.authQueue.length > 0)
+    return !!this.overlay && (!!this.commandBar || this.peek || !!this.library || this.splitDragging || !!this.preview || !!this.switcher || this.authQueue.length > 0)
   }
 
   /** Keep floating things above the pages, in order: find bar, overlay, Peek card. */
@@ -521,7 +533,7 @@ export class BrowserShell {
     }
     // Command bar, Library, split dragging: whole window. Peek sidebar: just its strip.
     this.overlay?.setBounds(
-      this.commandBar || this.library || this.splitDragging || this.preview || this.authQueue.length
+      this.commandBar || this.library || this.splitDragging || this.preview || this.switcher || this.authQueue.length
         ? { x: 0, y: 0, width, height }
         : { x: 0, y: 0, width: Math.min(width, SIDEBAR_WIDTH + 16), height },
     )
@@ -1263,6 +1275,51 @@ export class BrowserShell {
     if (id) this.activate(id)
   }
 
+  /** ⌃Tab: the tab switcher (see shared/tab-switcher.ts). Each press moves the highlight; letting go of ⌃ goes there. */
+  private switcher: { ids: string[]; index: number } | null = null
+
+  switchTab(delta: 1 | -1) {
+    if (!this.switcher) {
+      const tabs: { id: string; lastActiveAt: number }[] = []
+      for (const id of sidebarOrder(this.state, this.state.activeSpaceId, true)) {
+        const tab = this.tab(id)
+        if (tab) tabs.push({ id, lastActiveAt: tab.lastActiveAt })
+      }
+      const ids = switcherOrder(tabs, this.state.activeTabId)
+      if (ids.length < 2) return
+      if (this.commandBar) this.closeCommandBar()
+      if (this.library) this.closeLibrary()
+      this.closePreview()
+      this.switcher = { ids, index: 0 }
+      // On top of the page, but the keyboard stays where it is: the page (or
+      // sidebar) still hears ⌃ being let go.
+      this.win.contentView.addChildView(this.ensureOverlay())
+      this.layout()
+    }
+    this.switcher.index = stepSwitcher(this.switcher.index, delta, this.switcher.ids.length)
+    this.emitNow()
+  }
+
+  /** ⌃ was let go (or a row was clicked): go to the highlighted tab. `cancel`: stay where you are. */
+  endSwitcher(opts: { cancel?: boolean; id?: string } = {}) {
+    const sw = this.switcher
+    if (!sw) return
+    this.switcher = null
+    if (this.overlay && !this.overlayVisible()) this.win.contentView.removeChildView(this.overlay)
+    const target = opts.id ?? sw.ids[sw.index]
+    if (!opts.cancel && target && target !== this.state.activeTabId && this.tab(target)) this.activate(target)
+    else this.activeWebContents()?.focus()
+    this.emitNow()
+  }
+
+  /** Every key event in the window passes here (see index.ts); only the switcher cares. */
+  keyEvent(input: Electron.Input): void {
+    if (!this.switcher) return
+    if (input.type === 'keyUp' && input.key === 'Control') this.endSwitcher()
+    else if (input.type === 'keyDown' && input.key === 'Escape') this.endSwitcher({ cancel: true })
+  }
+
+  /** Next/previous tab in sidebar order (⌥⌘↓ / ⌥⌘↑). */
   cycle(delta: 1 | -1) {
     const ordered = sidebarOrder(this.state, this.state.activeSpaceId, false)
     if (!ordered.length) return
@@ -2780,6 +2837,10 @@ export class BrowserShell {
         return
       case 'boost.delete':
         return this.deleteBoost(String(action.id))
+      case 'switcher.pick':
+        return this.endSwitcher({ id: String(action.id) })
+      case 'switcher.cancel':
+        return this.endSwitcher({ cancel: true })
       case 'preview.close':
         return this.closePreview()
       case 'preview.toTab':
