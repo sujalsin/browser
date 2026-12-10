@@ -10,6 +10,7 @@ import { attachIdentityHeaders } from './identity'
 import { QUARANTINE_ATTRIBUTE, quarantineValue } from '../shared/quarantine'
 import { fromInterface } from './interface-guard'
 import { EngineCheck } from './engine-check'
+import { SWIPE_CHANNEL, SWIPE_ENABLED_CHANNEL, isSwipeDirection } from '../shared/swipe'
 import { KEY_FILE } from './key-check'
 import { KeyGuard } from './key-guard'
 import { isOpenableLink } from '../shared/interface-url'
@@ -256,6 +257,11 @@ async function start() {
     if (!shell || !shell.isUIWebContents(event.sender) || !fromInterface(event, rendererUrl) || !q || typeof q.type !== 'string') return null
     return shell.query(q)
   })
+  // Two-finger swipe, reported by the page it happened in.
+  ipcMain.on(SWIPE_CHANNEL, (event, direction: unknown) => {
+    if (shell && isSwipeDirection(direction)) shell.swipe(event.sender, direction)
+  })
+  ipcMain.handle(SWIPE_ENABLED_CHANNEL, () => shell?.swipeEnabled() ?? false)
   ipcMain.on(IPC.action, (event, action: Action) => {
     if (!shell || !fromInterface(event, rendererUrl) || !action || typeof action !== 'object' || typeof action.type !== 'string') return
     const little = shell.littleFor(event.sender)

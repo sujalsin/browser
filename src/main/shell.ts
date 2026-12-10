@@ -320,6 +320,11 @@ export class BrowserShell {
     })
     this.win.webContents.on('did-finish-load', () => this.emitNow())
     this.sleepTimer = setInterval(() => this.sleepIdleTabs(), SLEEP_CHECK_MS)
+    // Three-finger swipe (when macOS is set to swipe between pages that way).
+    this.win.on('swipe', (_e, direction) => {
+      const wc = this.activeWebContents()
+      if (wc && (direction === 'left' || direction === 'right')) this.swipe(wc, direction === 'right' ? 'back' : 'forward')
+    })
     // MacBook Pros with a Touch Bar (2016–2020). Harmless on Macs without one.
     if (isMac || process.env.BROWSER_E2E) {
       this.touchBar = new BrowserTouchBar(this.win, {
@@ -905,6 +910,34 @@ export class BrowserShell {
     rt.muted = !rt.muted
     wc.setAudioMuted(rt.muted)
     this.emit(false)
+  }
+
+  /** Is two-finger swiping on? Off in Settings, or off in macOS's own trackpad settings, means off. */
+  swipeEnabled(): boolean {
+    if (!this.state.settings.swipeNavigation) return false
+    if (process.platform !== 'darwin') return true
+    try {
+      // System Settings → Trackpad → More Gestures → "Swipe between pages".
+      return systemPreferences.getUserDefault('AppleEnableSwipeNavigateWithScrolls', 'boolean') !== false
+    } catch {
+      return true
+    }
+  }
+
+  private lastSwipe = 0
+
+  /** A page reports a completed sideways swipe (see preload/swipe.ts). Only pages are listened to. */
+  swipe(wc: WebContents, direction: 'back' | 'forward'): void {
+    if (wc.isDestroyed() || this.isUIWebContents(wc) || !this.swipeEnabled()) return
+    const known = this.tabIdForWebContents(wc) || wc === this.previewView?.webContents || [...this.littles].some((l) => l.pageWebContents === wc)
+    if (!known) return
+    // One swipe, one step: momentum after the fingers lift must not trigger a second.
+    if (Date.now() - this.lastSwipe < 500) return
+    const history = wc.navigationHistory
+    if (direction === 'back' ? !history.canGoBack() : !history.canGoForward()) return
+    this.lastSwipe = Date.now()
+    if (direction === 'back') history.goBack()
+    else history.goForward()
   }
 
   /** Put the play/pause controls away (the tab itself is left as it is). */
@@ -2438,6 +2471,7 @@ export class BrowserShell {
     if (typeof patch.autoPip === 'boolean') clean.autoPip = patch.autoPip
     if (typeof patch.savePasswords === 'boolean') clean.savePasswords = patch.savePasswords
     if (typeof patch.memorySaver === 'boolean') clean.memorySaver = patch.memorySaver
+    if (typeof patch.swipeNavigation === 'boolean') clean.swipeNavigation = patch.swipeNavigation
     if (typeof patch.checkEngineUpdates === 'boolean') clean.checkEngineUpdates = patch.checkEngineUpdates
     if (Object.keys(clean).length) this.updateSettings(clean)
   }

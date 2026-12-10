@@ -212,6 +212,8 @@ export interface Settings {
   checkEngineUpdates: boolean
   /** Put background tabs to sleep when the computer runs short of memory. */
   memorySaver: boolean
+  /** Two-finger swipe on the trackpad goes back and forward. */
+  swipeNavigation: boolean
 }
 
 /** What the UI receives. */

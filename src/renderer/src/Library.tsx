@@ -550,6 +550,9 @@ function SettingsView({ state }: { state: UIState }) {
           <Row label="Sleep tabs when memory runs low" hint="When macOS reports it is short of memory, or the browser takes more than 45% of it, the tabs you used longest ago sleep first. Tabs playing sound or holding typed text are left alone.">
             <Toggle label="Sleep tabs when memory runs low" on={s.memorySaver} onChange={(v) => dispatch({ type: 'settings.update', patch: { memorySaver: v } })} />
           </Row>
+          <Row label="Swipe to go back and forward" hint="Two fingers sideways on the trackpad, when the page itself has nothing to scroll that way. Follows the “Swipe between pages” setting in macOS.">
+            <Toggle label="Swipe to go back and forward" on={s.swipeNavigation} onChange={(v) => dispatch({ type: 'settings.update', patch: { swipeNavigation: v } })} />
+          </Row>
           <Row label="Picture-in-picture when switching tabs" hint="A playing video pops out when you leave its tab and returns when you come back. ⌥⌘P does it by hand.">
             <Toggle label="Automatic picture-in-picture" on={s.autoPip} onChange={(v) => dispatch({ type: 'settings.update', patch: { autoPip: v } })} />
           </Row>

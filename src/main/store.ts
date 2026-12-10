@@ -40,6 +40,7 @@ function defaultState(): PersistedState {
       savePasswords: true,
       checkEngineUpdates: true,
       memorySaver: true,
+      swipeNavigation: true,
     },
     shields: {
       enabled: true,
