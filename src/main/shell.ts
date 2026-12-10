@@ -1,6 +1,7 @@
 import { BrowserWindow, Menu, WebContentsView, app, clipboard, components, dialog, nativeTheme, screen, session, shell as electronShell, systemPreferences, type WebContents } from 'electron'
 import { execFile } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
+import { readFile, stat, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { homedir, totalmem } from 'node:os'
 import { randomUUID } from 'node:crypto'
@@ -59,6 +60,7 @@ import { forgetPartitionPermissions, forgetPermission } from './permissions'
 import { pagePreferences } from './page-prefs'
 import { lockInterface } from './interface-guard'
 import { BrowserTouchBar } from './touch-bar'
+import { exportSetup, parseSetup } from './setup-transfer'
 import { spaceForLink, withLinkRule } from '../shared/link-rules'
 import { stepSwitcher, switcherOrder } from '../shared/tab-switcher'
 import type { TouchBarInput } from '../shared/touch-bar'
@@ -1288,6 +1290,88 @@ export class BrowserShell {
     if (this.state.activeSpaceId !== space.id) this.switchSpace(space.id)
     this.openTab(url)
     return true
+  }
+
+  /** Settings → General → Export Setup: everything about how the browser is arranged, in one file. */
+  async exportSetupToFile(): Promise<void> {
+    const picked = await dialog.showSaveDialog(this.win, { title: 'Export Setup', defaultPath: join(app.getPath('documents'), 'Browser Setup.json'), filters: [{ name: 'Browser setup', extensions: ['json'] }] })
+    if (picked.canceled || !picked.filePath) return
+    try {
+      await writeFile(picked.filePath, JSON.stringify(exportSetup(this.state, Date.now()), null, 2))
+    } catch (err) {
+      await dialog.showMessageBox(this.win, { type: 'error', message: 'The setup couldn’t be saved', detail: err instanceof Error ? err.message : String(err) })
+      return
+    }
+    await dialog.showMessageBox(this.win, {
+      type: 'info',
+      message: 'Setup exported',
+      detail:
+        'On the other Mac: Settings → General → Import Setup…\n\n' +
+        'The file holds your spaces, pinned tabs, folders, open tabs, favorites, Boosts, link rules and settings. It does not hold sign-ins, saved passwords or history: you sign in again on the other Mac, and passwords travel with Library → Passwords → Export.',
+    })
+  }
+
+  /** …and bring one in. Spaces are added next to what is here; nothing existing is changed unless you ask for the settings too. */
+  async importSetupFromFile(): Promise<void> {
+    const picked = await dialog.showOpenDialog(this.win, { title: 'Import Setup', properties: ['openFile'], filters: [{ name: 'Browser setup', extensions: ['json'] }] })
+    const path = picked.filePaths[0]
+    if (picked.canceled || !path) return
+    let setup: ReturnType<typeof parseSetup> = null
+    try {
+      if ((await stat(path)).size <= 8 * 2 ** 20) setup = parseSetup(JSON.parse(await readFile(path, 'utf8')))
+    } catch {
+      setup = null
+    }
+    if (!setup) {
+      await dialog.showMessageBox(this.win, { type: 'warning', message: 'That is not a setup file', detail: 'Choose the file saved by Settings → General → Export Setup on your other Mac.' })
+      return
+    }
+    const n = countPlan(setup.plan)
+    const parts = [
+      `${n.spaces} space${n.spaces === 1 ? '' : 's'}`,
+      n.pinned && `${n.pinned} pinned tab${n.pinned === 1 ? '' : 's'}`,
+      n.folders && `${n.folders} folder${n.folders === 1 ? '' : 's'}`,
+      n.today && `${n.today} open tab${n.today === 1 ? '' : 's'}`,
+      n.favorites && `${n.favorites} favorite${n.favorites === 1 ? '' : 's'}`,
+    ].filter(Boolean)
+    const extras = setup.boosts.length ? `settings and ${setup.boosts.length} Boost${setup.boosts.length === 1 ? '' : 's'}` : 'settings'
+    const { response, checkboxChecked } = await dialog.showMessageBox(this.win, {
+      type: 'question',
+      buttons: ['Import', 'Cancel'],
+      defaultId: 0,
+      cancelId: 1,
+      message: 'Import this setup?',
+      detail:
+        `It holds ${parts.join(', ')}.\n\nThey are added as new spaces; your current spaces stay as they are. You will need to sign in to sites again on this Mac.` +
+        (setup.boosts.some((b) => b.js) ? '\n\nBoosts contain code that runs on websites. Only bring them in from a file you exported yourself.' : ''),
+      checkboxLabel: `Also use its ${extras} (replaces this Mac’s settings)`,
+      checkboxChecked: false,
+    })
+    if (response !== 0) return
+
+    const mainPartition = this.state.spaces.find((sp) => !sp.private)!.partition
+    const partitionFor = (profile: string) => (profile === ARC_DEFAULT_PROFILE ? mainPartition : `persist:setup-${profile.toLowerCase()}`)
+    for (const profile of new Set(setup.plan.spaces.map((sp) => sp.profile))) if (profile !== ARC_DEFAULT_PROFILE) await this.prepareSession(partitionFor(profile))
+    const created = applyArcPlan(this.state, setup.plan, { partitionFor, newId: () => randomUUID(), palette: SPACE_COLORS.map((c) => c.value), now: Date.now() })
+    created.forEach((id, i) => {
+      const space = spaceById(this.state, id)
+      if (space && setup.looks[i]?.gradient) space.gradient = setup.looks[i].gradient
+    })
+    for (const rule of setup.linkRules) {
+      const next = created[rule.space] && withLinkRule(this.state.linkRules, rule.domain, created[rule.space])
+      if (next) this.state.linkRules = next
+    }
+    if (checkboxChecked) {
+      for (const boost of setup.boosts) {
+        if (!this.state.boosts.some((b) => b.domain === boost.domain)) this.state.boosts.push({ ...boost, id: randomUUID(), updated: Date.now() })
+      }
+      if (setup.searchEngine) this.state.searchEngine = setup.searchEngine
+      if (Object.keys(setup.shields).length) this.updateShields(setup.shields)
+      if (Object.keys(setup.settings).length) this.updateSettings(setup.settings)
+    }
+    if (created[0]) this.switchSpace(created[0])
+    this.emit()
+    await dialog.showMessageBox(this.win, { type: 'info', message: 'Setup imported', detail: `Added ${parts.join(', ')}.` })
   }
 
   /** ⌃Tab: the tab switcher (see shared/tab-switcher.ts). Each press moves the highlight; letting go of ⌃ goes there. */
@@ -2881,6 +2965,11 @@ export class BrowserShell {
       case 'arc.import':
         this.closeLibrary()
         return void this.importFromArc()
+      case 'setup.export':
+        return void this.exportSetupToFile()
+      case 'setup.import':
+        this.closeLibrary()
+        return void this.importSetupFromFile()
       case 'data.clear':
         return void this.clearData(action.what === 'cache' ? 'cache' : 'cookies')
     }

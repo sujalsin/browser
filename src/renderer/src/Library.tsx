@@ -501,6 +501,14 @@ function SettingsView({ state }: { state: UIState }) {
               Import…
             </button>
           </Row>
+          <Row label="Move your setup to another Mac" hint="Spaces, pinned tabs, favorites, Boosts and settings in one file. Sign-ins and passwords are not included.">
+            <button className="lib-button" onClick={() => dispatch({ type: 'setup.export' })}>
+              Export…
+            </button>
+            <button className="lib-button" onClick={() => dispatch({ type: 'setup.import' })}>
+              Import…
+            </button>
+          </Row>
         </Section>
 
         <Section title="Appearance">

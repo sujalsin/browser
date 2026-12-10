@@ -379,6 +379,8 @@ export type Action =
   | { type: 'split.swap'; id: string }
   | { type: 'split.resize'; id: string; ratio: number }
   | { type: 'split.drag'; active: boolean }
+  | { type: 'setup.export' }
+  | { type: 'setup.import' }
   | { type: 'linkRule.set'; site: string; spaceId: string }
   | { type: 'linkRule.remove'; domain: string }
   | { type: 'switcher.pick'; id: string }
