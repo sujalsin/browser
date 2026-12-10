@@ -1,4 +1,5 @@
 import type { EngineInfo } from './engine'
+import type { LinkRule } from './link-rules'
 // State shared between the main process (source of truth) and the UI.
 
 export interface Space {
@@ -163,6 +164,8 @@ export interface PersistedState {
   searchEngine: SearchEngineId
   settings: Settings
   shields: ShieldsSettings
+  /** Sites whose links from other apps open in a particular space. */
+  linkRules?: LinkRule[]
 }
 
 /** Brave-style protections. */
@@ -376,6 +379,8 @@ export type Action =
   | { type: 'split.swap'; id: string }
   | { type: 'split.resize'; id: string; ratio: number }
   | { type: 'split.drag'; active: boolean }
+  | { type: 'linkRule.set'; site: string; spaceId: string }
+  | { type: 'linkRule.remove'; domain: string }
   | { type: 'switcher.pick'; id: string }
   | { type: 'switcher.cancel' }
   | { type: 'preview.close' }

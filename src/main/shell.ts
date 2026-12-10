@@ -59,6 +59,7 @@ import { forgetPartitionPermissions, forgetPermission } from './permissions'
 import { pagePreferences } from './page-prefs'
 import { lockInterface } from './interface-guard'
 import { BrowserTouchBar } from './touch-bar'
+import { spaceForLink, withLinkRule } from '../shared/link-rules'
 import { stepSwitcher, switcherOrder } from '../shared/tab-switcher'
 import type { TouchBarInput } from '../shared/touch-bar'
 import { parsePressure, tabsToSleep, type Pressure } from '../shared/memory-guard'
@@ -1275,6 +1276,20 @@ export class BrowserShell {
     if (id) this.activate(id)
   }
 
+  /**
+   * A link from another app that a rule sends to a particular space: open it
+   * there, as a tab. Returns false if no rule covers it.
+   */
+  openLinkInItsSpace(url: string): boolean {
+    const spaceId = spaceForLink(url, this.state.linkRules)
+    const space = spaceId ? spaceById(this.state, spaceId) : null
+    if (!space || space.private) return false
+    this.leavePrivate()
+    if (this.state.activeSpaceId !== space.id) this.switchSpace(space.id)
+    this.openTab(url)
+    return true
+  }
+
   /** ⌃Tab: the tab switcher (see shared/tab-switcher.ts). Each press moves the highlight; letting go of ⌃ goes there. */
   private switcher: { ids: string[]; index: number } | null = null
 
@@ -1424,6 +1439,7 @@ export class BrowserShell {
       removeTab(this.state, tabId)
     }
     this.state.spaces = this.state.spaces.filter((s) => s.id !== id)
+    if (this.state.linkRules) this.state.linkRules = this.state.linkRules.filter((r) => r.spaceId !== id)
     // Favorites of this profile now belong to another space using it, or go away.
     const heir = this.state.spaces.find((s) => s.partition === space.partition)
     for (const favId of [...(this.state.favorites[space.partition] ?? [])]) {
@@ -2837,6 +2853,15 @@ export class BrowserShell {
         return
       case 'boost.delete':
         return this.deleteBoost(String(action.id))
+      case 'linkRule.set': {
+        const next = withLinkRule(this.state.linkRules, String(action.site), String(action.spaceId))
+        if (!next || !spaceById(this.state, String(action.spaceId)) || spaceById(this.state, String(action.spaceId))?.private) return
+        this.state.linkRules = next
+        return this.emit()
+      }
+      case 'linkRule.remove':
+        this.state.linkRules = (this.state.linkRules ?? []).filter((r) => r.domain !== action.domain)
+        return this.emit()
       case 'switcher.pick':
         return this.endSwitcher({ id: String(action.id) })
       case 'switcher.cancel':

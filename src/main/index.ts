@@ -72,6 +72,12 @@ function openExternalUrl(url: string) {
     pendingUrls.push(url)
     return
   }
+  // A site with a rule goes to its space, as a tab there.
+  if (shell.openLinkInItsSpace(url)) {
+    if (shell.win.isMinimized()) shell.win.restore()
+    shell.win.focus()
+    return
+  }
   // Like Arc: links from other apps open in a Little Arc window (setting).
   if (shell.settings.littleArcForLinks) {
     shell.openLittle(url, true)

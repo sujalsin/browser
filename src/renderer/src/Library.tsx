@@ -326,6 +326,53 @@ function Toggle({ on, onChange, label }: { on: boolean; onChange(v: boolean): vo
   return <button role="switch" aria-checked={on} aria-label={label} className={`toggle ${on ? 'on' : ''}`} onClick={() => onChange(!on)} />
 }
 
+/** "Links to this site, coming from other apps, open in that space." */
+function LinkRules({ state }: { state: UIState }) {
+  const spaces = state.spaces.filter((sp) => !sp.private)
+  const [site, setSite] = useState('')
+  const [spaceId, setSpaceId] = useState(spaces[0]?.id ?? '')
+  const rules = state.linkRules ?? []
+  const target = spaces.some((sp) => sp.id === spaceId) ? spaceId : (spaces[0]?.id ?? '')
+  const add = () => {
+    if (!site.trim() || !target) return
+    dispatch({ type: 'linkRule.set', site, spaceId: target })
+    setSite('')
+  }
+  return (
+    <div className="set-list">
+      <div className="set-list-title">Send links from other apps to a space</div>
+      {rules.map((rule) => {
+        const space = spaces.find((sp) => sp.id === rule.spaceId)
+        return (
+          <div key={rule.domain} className="set-list-row">
+            <span>{rule.domain}</span>
+            <span className="rule-space">
+              <i style={{ background: space?.color }} />
+              {space?.name ?? 'Deleted space'}
+            </span>
+            <button className="lib-button small" onClick={() => dispatch({ type: 'linkRule.remove', domain: rule.domain })}>
+              Remove
+            </button>
+          </div>
+        )
+      })}
+      <div className="set-list-row rule-add">
+        <input className="lib-input" value={site} placeholder="Site, e.g. github.com" spellCheck={false} onChange={(e) => setSite(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && add()} />
+        <select className="lib-select" value={target} onChange={(e) => setSpaceId(e.target.value)} aria-label="Space">
+          {spaces.map((sp) => (
+            <option key={sp.id} value={sp.id}>
+              {sp.name}
+            </option>
+          ))}
+        </select>
+        <button className="lib-button small" disabled={!site.trim()} onClick={add}>
+          Add
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function ago(ms: number): string {
   const minutes = Math.round((Date.now() - ms) / 60_000)
   if (minutes < 2) return 'just now'
@@ -526,6 +573,7 @@ function SettingsView({ state }: { state: UIState }) {
           <Row label="Open links from other apps in Little Arc" hint="A small window you can move into the browser with one click.">
             <Toggle label="Little Arc for links" on={s.littleArcForLinks} onChange={(v) => dispatch({ type: 'settings.update', patch: { littleArcForLinks: v } })} />
           </Row>
+          <LinkRules state={state} />
         </Section>
 
         <Section title="Tabs & Performance">

@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { targetFromLocale } from '../shared/translate'
 import type { PersistedState } from '../shared/types'
 import { MAX_ARCHIVE, migrate, persistable, repair } from './model'
+import { validLinkRules } from '../shared/link-rules'
 
 
 function filePath(): string {
@@ -68,6 +69,7 @@ export function loadState(): PersistedState {
       shields: { ...defaults.shields, ...parsed.shields },
     } as PersistedState
     repair(state)
+    state.linkRules = validLinkRules(state.linkRules, new Set(state.spaces.filter((sp) => !sp.private).map((sp) => sp.id)))
     return state
   } catch (err) {
     // Keep the broken file for inspection instead of silently losing tabs.

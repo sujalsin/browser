@@ -1653,6 +1653,23 @@ kbd {
   -webkit-user-select: text;
 }
 
+.lib-input {
+  font: inherit;
+  font-size: 12.5px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--divider);
+  background: var(--panel);
+  color: var(--text);
+  outline: none;
+  transition: border-color 0.1s;
+}
+
+.lib-input:focus {
+  border-color: var(--accent);
+}
+
 .lib-select {
   font: inherit;
   font-size: 12.5px;
@@ -2074,6 +2091,25 @@ kbd {
 
 .perm-state.blocked {
   color: var(--bad);
+}
+
+.rule-space {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 12.5px;
+}
+
+.rule-space i {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.rule-add input {
+  flex: 1;
+  min-width: 0;
 }
 
 .set-steps {
