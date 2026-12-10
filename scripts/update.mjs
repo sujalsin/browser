@@ -4,6 +4,7 @@
 //   npm run update                 newest code, build for this Mac, replace the app, open it
 //   npm run update -- --engine     also move to the newest engine first (Chromium security fixes)
 //   npm run update -- --no-pull    build what is here (for your own changes)
+//   npm run update -- --install    install what is already built in dist/ (no pull, no build)
 //   npm run update -- --dry-run    only say what would be done
 //
 // The browser is closed just before it is replaced and opened again afterwards;
@@ -121,39 +122,45 @@ function settleNpmFiles(pull) {
   )
 }
 
-say(flags.has('--no-pull') ? 'Checking the project' : 'Getting the newest version')
-settleNpmFiles(!flags.has('--no-pull'))
+const installOnly = flags.has('--install')
+if (!installOnly) {
+  say(flags.has('--no-pull') ? 'Checking the project' : 'Getting the newest version')
+  settleNpmFiles(!flags.has('--no-pull'))
+}
 if (flags.has('--only-pull')) process.exit(0)
 
-// 2. What the project needs (quick when nothing changed).
-say('Installing what the project needs')
-run('npm', ['install', '--no-audit', '--no-fund'])
-if (flags.has('--engine')) {
-  say('Moving to the newest engine')
-  run('node', ['scripts/update-engine.mjs'])
-}
-
-// The build tool must be the one this project is made for: an older one fetches
-// the engine from an address that does not exist and cannot harden the app.
-if (!dry) {
-  let builder = ''
-  try {
-    builder = JSON.parse(readFileSync(join(root, 'node_modules', 'electron-builder', 'package.json'), 'utf8')).version
-  } catch {
-    // not installed at all
+if (!installOnly) {
+  // 2. What the project needs (quick when nothing changed).
+  say('Installing what the project needs')
+  run('npm', ['install', '--no-audit', '--no-fund'])
+  if (flags.has('--engine')) {
+    say('Moving to the newest engine')
+    run('node', ['scripts/update-engine.mjs'])
   }
-  if (!(Number(builder.split('.')[0]) >= 26)) {
-    fail(
-      `The build tool installed here is electron-builder ${builder || '(missing)'}; this project needs 26 or newer.\n` +
-        'Put the project\'s own versions back and try again:\n\n  git checkout -- package.json package-lock.json\n  npm install\n  npm run update',
-    )
-  }
-}
 
-// 3. Build the app only (no disk image: quicker, and nothing to drag).
-say('Building (a few minutes on the Intel Mac)')
-run('npx', ['electron-vite', 'build'])
-run('npx', ['electron-builder', '--mac', `--${arch}`, '--dir'])
+  // The build tool must be the one this project is made for: an older one fetches
+  // the engine from an address that does not exist and cannot harden the app.
+  if (!dry) {
+    let builder = ''
+    try {
+      builder = JSON.parse(readFileSync(join(root, 'node_modules', 'electron-builder', 'package.json'), 'utf8')).version
+    } catch {
+      // not installed at all
+    }
+    if (!(Number(builder.split('.')[0]) >= 26)) {
+      fail(
+        `The build tool installed here is electron-builder ${builder || '(missing)'}; this project needs 26 or newer.\n` +
+          'Put the project\'s own versions back and try again:\n\n  git checkout -- package.json package-lock.json\n  npm install\n  npm run update',
+      )
+    }
+  }
+
+  // 3. Build the app only (no disk image: quicker, and nothing to drag).
+  say('Building (a few minutes on the Intel Mac)')
+  run('npx', ['electron-vite', 'build'])
+  run('npx', ['electron-builder', '--mac', `--${arch}`, '--dir'])
+
+}
 
 /** The freshly built app: dist/mac/ (Intel) or dist/mac-arm64/. */
 function builtApp() {
@@ -167,7 +174,18 @@ function builtApp() {
   return found[0] ?? null
 }
 const built = dry ? join(root, 'dist', arch === 'arm64' ? 'mac-arm64' : 'mac', APP) : builtApp()
-if (!built) fail('The build finished but no app was found in dist/.')
+if (!built) fail(installOnly ? 'There is no built app in dist/ yet. Run "npm run update" first.' : 'The build finished but no app was found in dist/.')
+
+// Will protected video play? The Widevine signature is asked for during the
+// build, and the build carries on without it; say so here rather than let it
+// be discovered in front of Netflix.
+let videoOk = true
+if (!dry) {
+  const verify = (cmd, args) => spawnSync(cmd, args, { cwd: root, stdio: 'ignore' })
+  let checked = verify('evs-vmp', ['verify-pkg', dirname(built)])
+  if (checked.error?.code === 'ENOENT') checked = verify('python3', ['-m', 'castlabs_evs.vmp', 'verify-pkg', dirname(built)])
+  videoOk = checked.status === 0
+}
 
 // Where it lives: next to the one already installed, else /Applications, else ~/Applications.
 function writable(dir) {
@@ -184,12 +202,34 @@ const target = join(installedIn ?? (writable('/Applications') || dry ? '/Applica
 
 // 4. Close the browser, replace it, open it.
 say('Closing the browser')
-// Only if it is running: asking an app that is not running to quit would start it.
-run('osascript', ['-e', `if application id "${BUNDLE_ID}" is running then tell application id "${BUNDLE_ID}" to quit`], { quiet: true, allowFail: true })
-if (!dry) {
-  // Give it up to 20 seconds to save and leave.
-  for (let i = 0; i < 40 && out('pgrep', ['-f', `${APP}/Contents/MacOS/`]); i++) spawnSync('sleep', ['0.5'])
-  if (out('pgrep', ['-f', `${APP}/Contents/MacOS/`])) fail('The browser is still running. Quit it (⌘Q) and run this again.')
+
+/**
+ * Process ids of this browser, and only this browser: the program inside an
+ * app bundle called exactly "Browser.app". (A looser match also "found" Brave
+ * Browser, Tor Browser and the like, and then waited for them to quit.)
+ */
+function running() {
+  return out('ps', ['-axww', '-o', 'pid=,comm='])
+    .split('\n')
+    .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+    .filter((m) => m && m[2].trim().endsWith(`/${APP}/Contents/MacOS/Browser`))
+    .map((m) => Number(m[1]))
+}
+const waitGone = (seconds) => {
+  for (let i = 0; i < seconds * 2 && running().length; i++) spawnSync('sleep', ['0.5'])
+  return running().length === 0
+}
+if (!dry && running().length) {
+  // Ask nicely, the way ⌘Q does. (Needs your permission for Terminal to control the browser; macOS asks once.)
+  run('osascript', ['-e', `if application id "${BUNDLE_ID}" is running then tell application id "${BUNDLE_ID}" to quit`], { quiet: true, allowFail: true })
+  if (!waitGone(8)) {
+    // Not allowed, or not heard: the ordinary "please finish" signal, which also saves and quits.
+    for (const pid of running()) spawnSync('kill', ['-TERM', String(pid)])
+    if (!waitGone(10)) {
+      console.log('  It is still open. Quit it with ⌘Q (closing the window is not enough); waiting for up to two minutes…')
+      if (!waitGone(120)) fail('The browser is still running. Quit it (⌘Q), then install what was just built without building again:\n\n  npm run update -- --install')
+    }
+  }
 }
 
 say(`Installing to ${target}`)
@@ -203,6 +243,12 @@ run('mv', [`${target}.new`, target])
 say('Opening it')
 run('open', [target])
 
+if (!videoOk) {
+  console.log(
+    '\n⚠ Protected video (Netflix, Spotify, Disney+) will NOT play in this build: the Widevine signature\n' +
+      '  was not obtained. Look for "Signing:" in the output above for the reason. Everything else works.',
+  )
+}
 console.log(
   `\n✓ Done.${dry ? ' (Nothing was changed: this was a dry run.)' : ''}\n\n` +
     '  If macOS asks whether "Browser" may use "Browser Safe Storage" in your keychain,\n' +

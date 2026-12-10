@@ -18,6 +18,8 @@ function vmpSign(appOutDir) {
   for (const [cmd, args] of attempts) {
     const result = spawnSync(cmd, args, { stdio: 'inherit' })
     if (result.status === 0) return true
+    // The tool ran and the service said no: asking again another way changes nothing.
+    if (result.error?.code !== 'ENOENT') return false
   }
   return false
 }
@@ -33,7 +35,8 @@ function vmpSign(appOutDir) {
  *   - no "run as plain Node.js" mode (ELECTRON_RUN_AS_NODE)
  *   - NODE_OPTIONS is ignored
  *   - --inspect and friends are ignored (no debugger can attach to the app)
- *   - the app's code is only ever loaded from its own archive
+ *   - the app's code is only ever loaded from its own archive, and only if
+ *     that archive is the one the app was built with (a checksum is checked)
  *
  * And one that protects what is stored: cookies (your signed-in sessions) are
  * written to disk locked with a key from the macOS keychain. This one cannot be
@@ -42,6 +45,13 @@ function vmpSign(appOutDir) {
  *
  * This edits the engine itself, so it has to happen before the Widevine
  * signature below and before code-signing, both of which seal the result.
+ *
+ * THE SET BELOW IS FIXED. castLabs' signing service, without whose signature
+ * Netflix and the like do not play, signs an engine only if it is untouched or
+ * carries exactly these eight switches with exactly these values (their FAQ,
+ * "Can I use @electron/fuses…"; supported from engine 35). Any other
+ * combination, one switch more or less, is refused with "Binary signature
+ * denied". Switches added by later engines must stay at their defaults.
  */
 async function harden(context) {
   if (typeof context.packager.addElectronFuses !== 'function') {
@@ -54,10 +64,13 @@ async function harden(context) {
   await context.packager.addElectronFuses(context, {
     version: FuseVersion.V1,
     [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableCookieEncryption]: true,
     [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
     [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
     [FuseV1Options.OnlyLoadAppFromAsar]: true,
-    [FuseV1Options.EnableCookieEncryption]: true,
+    [FuseV1Options.LoadBrowserProcessSpecificV8Snapshot]: false,
+    [FuseV1Options.GrantFileProtocolExtraPrivileges]: true,
   })
 }
 
@@ -77,8 +90,9 @@ exports.default = async function afterPack(context) {
     console.log('  • skipping Widevine VMP signing (SKIP_VMP_SIGN is set)')
   } else if (!vmpSign(context.appOutDir)) {
     console.warn(
-      '\n  ⚠ Widevine VMP signing was skipped: Netflix, Disney+ and other protected video will not play in this build.\n' +
-        '    One-time setup (free): see "Netflix, Spotify and other protected video" in README.md, then build again.\n',
+      '\n  ⚠ Widevine VMP signing did not succeed: Netflix, Disney+ and other protected video will not play in this build.\n' +
+        '    Not set up yet? One-time setup (free): see "Netflix, Spotify and other protected video" in README.md.\n' +
+        '    "Binary signature denied"? The service only signs the engine with the exact switches set in build/after-pack.cjs.\n',
     )
   }
 

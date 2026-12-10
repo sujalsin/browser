@@ -46,7 +46,8 @@ npm run update
 ```
 
 `npm run update -- --engine` also moves to the newest engine first (Chromium security fixes),
-`-- --no-pull` builds what is here, `-- --dry-run` only lists the steps. (npm needs that `--`
+`-- --no-pull` builds what is here, `-- --install` installs what is already built without
+building again, `-- --dry-run` only lists the steps. (npm needs that `--`
 before a script's own options.) A newer engine you moved to yourself
 is carried over the update; changes of your own to the code stop it.
 
@@ -210,6 +211,11 @@ not play in `npm run dev`.
 
 Settings shows at the bottom whether protected video is ready. The first launch downloads the
 module, so give it a minute online.
+
+The signing service only signs the engine untouched, or with one exact set of hardening switches
+(the eight set in `build/after-pack.cjs`). Any other combination is refused with *Binary signature
+denied*, and protected video then does not play. `npm run update` checks the signature after
+building and says so at the end if it is missing.
 
 Websites see this browser as a Chromium browser with a Chrome-style user agent, which is what it
 is. Google's sign-in pages alone are sent the app's full user agent, with its own name in it:
