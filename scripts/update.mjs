@@ -16,6 +16,11 @@ import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const flags = new Set(process.argv.slice(2))
+// "npm run update --no-pull" (without the "--" npm wants before a script's own
+// flags) never reaches this script as a flag; npm turns it into a setting. Accept that too.
+if (process.env.npm_config_pull === '' || process.env.npm_config_pull === 'false') flags.add('--no-pull')
+if (process.env.npm_config_dry_run === 'true') flags.add('--dry-run')
+if (process.env.npm_config_engine === 'true') flags.add('--engine')
 const dry = flags.has('--dry-run')
 const APP = 'Browser.app'
 const BUNDLE_ID = 'dev.local.browser'
@@ -41,7 +46,7 @@ const out = (cmd, args) => {
   }
 }
 
-if (process.platform !== 'darwin' && !dry) fail('This installs the Mac app; run it on the Mac. (Add --dry-run to see the steps.)')
+if (process.platform !== 'darwin' && !dry && !flags.has('--only-pull')) fail('This installs the Mac app; run it on the Mac. (Add --dry-run to see the steps.)')
 
 // Which Mac is this? Node started under Rosetta says "x64" on Apple Silicon.
 const translated = out('sysctl', ['-n', 'sysctl.proc_translated']) === '1'
@@ -52,9 +57,35 @@ console.log(`Updating the browser for this Mac (${arch === 'arm64' ? 'Apple Sili
 if (!flags.has('--no-pull')) {
   say('Getting the newest version')
   const changed = out('git', ['status', '--porcelain', '--untracked-files=no'])
-  if (changed && !dry) fail(`You have changes of your own in the project:\n${changed}\nCommit them, or run again with --no-pull to build what is here.`)
-  run('git', ['pull', '--ff-only'])
+  const files = out('git', ['diff', '--name-only', 'HEAD']).split('\n').filter(Boolean)
+  // npm rewrites these two by itself (installing, moving to a newer engine). They
+  // are not "your changes": set them aside, get the new version, put them back.
+  const NPM_FILES = ['package.json', 'package-lock.json']
+  const onlyNpmFiles = files.length > 0 && files.every((f) => NPM_FILES.includes(f))
+  if (files.length && !onlyNpmFiles && !dry) {
+    fail(`You have changes of your own in the project:\n${changed}\n\nCommit them, or build what is here with:\n\n  npm run update -- --no-pull\n\n(mind the "--" in the middle).`)
+  }
+  if (onlyNpmFiles && !dry) {
+    console.log(`  Setting aside what npm changed in ${files.join(' and ')} while the new version comes in.`)
+    run('git', ['stash', 'push', '--quiet', '--', ...files])
+    run('git', ['pull', '--ff-only'])
+    const back = spawnSync('git', ['stash', 'pop', '--quiet'], { cwd: root, encoding: 'utf8' })
+    if (back.status === 0) {
+      console.log('  …and put back.')
+    } else {
+      // The new version changed the same lines. The new version wins; the old lines stay in the stash.
+      run('git', ['checkout', 'HEAD', '--', ...files])
+      console.log(
+        '  They did not fit the new version, so the new version is used.\n' +
+          '  (If you had moved to a newer engine yourself, add --engine to do that again:  npm run update -- --engine)\n' +
+          '  The old lines are kept: "git stash list" shows them, "git stash drop" throws them away.',
+      )
+    }
+  } else {
+    run('git', ['pull', '--ff-only'])
+  }
 }
+if (flags.has('--only-pull')) process.exit(0)
 
 // 2. What the project needs (quick when nothing changed).
 say('Installing what the project needs')

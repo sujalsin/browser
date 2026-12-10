@@ -46,7 +46,9 @@ npm run update
 ```
 
 `npm run update -- --engine` also moves to the newest engine first (Chromium security fixes),
-`-- --no-pull` builds what is here, `-- --dry-run` only lists the steps. macOS may ask once for
+`-- --no-pull` builds what is here, `-- --dry-run` only lists the steps. (npm needs that `--`
+before a script's own options.) Changes npm itself made to `package.json` and
+`package-lock.json` are carried over the update; changes of your own to the code stop it. macOS may ask once for
 the keychain afterwards: choose *Always Allow* (see *Keep it secure*).
 
 ## Install Bitwarden
