@@ -281,6 +281,7 @@ export function Sidebar({ state }: { state: UIState }) {
             </div>
 
             {showArchive && <ArchivePanel state={state} />}
+            <NowPlaying state={state} />
 
             <footer className="sidebar-bottom">
               <button className={`icon-btn ${showArchive ? 'on' : ''}`} title="Archived tabs" onClick={() => setShowArchive((v) => !v)}>
@@ -659,6 +660,36 @@ function ShieldsButton({ state }: { state: UIState }) {
       <Icon name={on ? 'shield' : 'shieldOff'} size={15} />
       {on && blocked > 0 && <span className="shields-count">{blocked > 99 ? '99+' : blocked}</span>}
     </button>
+  )
+}
+
+/**
+ * Sound coming from a tab you are not looking at: who it is, pause or resume
+ * it, mute it, or go there. Stays while paused from here so it can be resumed.
+ */
+function NowPlaying({ state }: { state: UIState }) {
+  const media = state.media
+  const tab = media && media.tabId !== state.activeTabId ? state.tabs.find((t) => t.id === media.tabId) : undefined
+  if (!media || !tab) return null
+  const muted = !!state.runtime[tab.id]?.muted
+  return (
+    <div className={`now-playing ${media.playing ? 'playing' : ''}`}>
+      <button className="now-playing-tab" title="Go to this tab" onClick={() => dispatch({ type: 'tab.activate', id: tab.id })}>
+        <Favicon src={tab.favicon} url={tab.url} />
+        <span>{tab.title || tab.url}</span>
+      </button>
+      <button className="icon-btn" title={media.playing ? 'Pause' : 'Play'} onClick={() => dispatch({ type: 'media.toggle', tabId: tab.id })}>
+        <Icon name={media.playing ? 'pause' : 'play'} size={14} />
+      </button>
+      <button className="icon-btn" title={muted ? 'Unmute' : 'Mute'} onClick={() => dispatch({ type: 'media.mute', tabId: tab.id })}>
+        <Icon name={muted ? 'muted' : 'speaker'} size={14} />
+      </button>
+      {!media.playing && (
+        <button className="icon-btn" title="Put away" onClick={() => dispatch({ type: 'media.dismiss' })}>
+          <Icon name="close" size={12} />
+        </button>
+      )}
+    </div>
   )
 }
 

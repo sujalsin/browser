@@ -2965,6 +2965,12 @@ export class BrowserShell {
       case 'arc.import':
         this.closeLibrary()
         return void this.importFromArc()
+      case 'media.toggle':
+        return void this.toggleMedia(String(action.tabId))
+      case 'media.mute':
+        return this.toggleMute(String(action.tabId))
+      case 'media.dismiss':
+        return this.dismissMedia()
       case 'setup.export':
         return void this.exportSetupToFile()
       case 'setup.import':
