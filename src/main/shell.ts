@@ -58,6 +58,8 @@ import type { Downloads } from './downloads'
 import { forgetPartitionPermissions, forgetPermission } from './permissions'
 import { pagePreferences } from './page-prefs'
 import { lockInterface } from './interface-guard'
+import { BrowserTouchBar } from './touch-bar'
+import type { TouchBarInput } from '../shared/touch-bar'
 import { parsePressure, tabsToSleep, type Pressure } from '../shared/memory-guard'
 import type { EngineCheck } from './engine-check'
 import { engineUpdateDue } from '../shared/engine'
@@ -81,6 +83,11 @@ const NEW_TAB_TITLE = 'New Tab'
 /** How often the sidebar UI is refreshed at most. Keeps busy pages cheap. */
 const EMIT_INTERVAL_MS = 50
 const SLEEP_CHECK_MS = 60_000
+
+/** Run in each frame of a page: pause whatever plays, remembering what was paused. Returns how many. */
+const PAUSE_MEDIA = `(() => { let n = 0; for (const m of document.querySelectorAll('video, audio')) if (!m.paused && !m.ended) { m.pause(); m.dataset.pausedByBrowser = '1'; n++ } return n })()`
+/** …and start those again. */
+const RESUME_MEDIA = `(() => { let n = 0; for (const m of document.querySelectorAll('video, audio')) if (m.dataset.pausedByBrowser) { delete m.dataset.pausedByBrowser; void m.play().catch(() => {}); n++ } return n })()`
 
 /**
  * What macOS says about memory right now: it weighs every app, compression and
@@ -158,6 +165,9 @@ export class BrowserShell {
   /** True while registering a view with the extension system (see createView). */
   registeringTab = false
   private emitTimer: NodeJS.Timeout | null = null
+  /** The tab the play/pause controls act on: the one playing, or the one last paused from here. */
+  private media: { tabId: string; playing: boolean } | null = null
+  private touchBar: BrowserTouchBar | null = null
   private blockedTimer: NodeJS.Timeout | null = null
   private lastEmit = 0
   private peek = false
@@ -310,6 +320,18 @@ export class BrowserShell {
     })
     this.win.webContents.on('did-finish-load', () => this.emitNow())
     this.sleepTimer = setInterval(() => this.sleepIdleTabs(), SLEEP_CHECK_MS)
+    // MacBook Pros with a Touch Bar (2016–2020). Harmless on Macs without one.
+    if (isMac || process.env.BROWSER_E2E) {
+      this.touchBar = new BrowserTouchBar(this.win, {
+        back: () => this.activeWebContents()?.navigationHistory.goBack(),
+        forward: () => this.activeWebContents()?.navigationHistory.goForward(),
+        reload: () => this.activeWebContents()?.reload(),
+        address: () => this.openCommandBar('edit'),
+        newTab: () => this.openCommandBar('new'),
+        selectTab: (id) => this.activate(id),
+        toggleMedia: (id) => void this.toggleMedia(id),
+      })
+    }
     this.applyWindowButtons()
     this.layout()
   }
@@ -383,6 +405,7 @@ export class BrowserShell {
       auth: this.authQueue[0] ? { host: this.authQueue[0].host, realm: this.authQueue[0].realm, isProxy: this.authQueue[0].isProxy } : null,
       hoverUrl: this.hoverUrl,
       loginsRev: this.loginsRev,
+      media: this.media,
       engineUpdate: this.engine ? engineUpdateDue(this.engine.info) : null,
     }
   }
@@ -431,6 +454,7 @@ export class BrowserShell {
     if (this.win.isDestroyed()) return
     const snap = this.snapshot()
     this.win.webContents.send(IPC.state, snap)
+    this.touchBar?.update(this.touchBarInput())
     // The overlay is refreshed only while it is on screen (and when shown).
     if (this.overlayVisible() && !this.overlay!.webContents.isDestroyed()) this.overlay!.webContents.send(IPC.state, snap)
     if (this.find && this.findView && !this.findView.webContents.isDestroyed()) this.findView.webContents.send(IPC.state, snap)
@@ -737,6 +761,10 @@ export class BrowserShell {
     })
     wc.on('audio-state-changed', (e) => {
       if (rt()) rt().audible = e.audible
+      // The tab that plays is the one the play/pause controls (sidebar, Touch Bar) act on.
+      // When it falls silent it stays theirs, paused, so it can be started again.
+      if (e.audible) this.media = { tabId: id, playing: true }
+      else if (this.media?.tabId === id) this.media = { tabId: id, playing: false }
       this.emit(false)
     })
     wc.on('enter-html-full-screen', () => {
@@ -825,9 +853,64 @@ export class BrowserShell {
     }
     this.views.delete(id)
     this.typedIn.delete(id)
+    if (this.media?.tabId === id) this.media = null
     if (alive) this.boostCss.delete(wc.id)
     delete this.runtime[id]
     if (alive) wc.close()
+  }
+
+  private touchBarInput(): TouchBarInput {
+    const active = this.activeTab()
+    const rt = active ? this.runtime[active.id] : undefined
+    const tabs: TouchBarInput['tabs'] = []
+    for (const id of sidebarOrder(this.state, this.state.activeSpaceId, false)) {
+      const tab = this.tab(id)
+      if (tab) tabs.push({ id, title: tab.title, url: tab.url, audible: this.runtime[id]?.audible })
+    }
+    return { tabs, activeId: active?.id ?? null, canGoBack: !!rt?.canGoBack, canGoForward: !!rt?.canGoForward, loading: !!rt?.loading, media: this.media }
+  }
+
+  /**
+   * Pause or resume what a tab is playing, from outside the tab. Asks every
+   * frame of the page (players are often embedded) to pause what is playing,
+   * or to resume what was paused this way. A page whose player cannot be
+   * reached like that is muted instead, so the button always does something.
+   */
+  async toggleMedia(tabId: string): Promise<void> {
+    const wc = this.views.get(tabId)?.webContents
+    const rt = this.runtime[tabId]
+    if (!wc || wc.isDestroyed() || !rt) return
+    const pause = this.media?.tabId === tabId ? this.media.playing : rt.audible
+    const code = pause ? PAUSE_MEDIA : RESUME_MEDIA
+    let changed = 0
+    for (const frame of wc.mainFrame.framesInSubtree) {
+      changed += Number(await frame.executeJavaScript(code, true).catch(() => 0)) || 0
+    }
+    if (pause && !changed) {
+      rt.muted = true
+      wc.setAudioMuted(true)
+    } else if (!pause && rt.muted) {
+      rt.muted = false
+      wc.setAudioMuted(false)
+    }
+    this.media = { tabId, playing: !pause }
+    this.emit(false)
+  }
+
+  /** Mute or unmute a tab (sidebar strip, tab menu). */
+  toggleMute(tabId: string): void {
+    const wc = this.views.get(tabId)?.webContents
+    const rt = this.runtime[tabId]
+    if (!wc || !rt) return
+    rt.muted = !rt.muted
+    wc.setAudioMuted(rt.muted)
+    this.emit(false)
+  }
+
+  /** Put the play/pause controls away (the tab itself is left as it is). */
+  dismissMedia(): void {
+    this.media = null
+    this.emit(false)
   }
 
   /** Put a background tab to sleep: frees its memory and CPU; it reloads when selected. */
@@ -848,6 +931,7 @@ export class BrowserShell {
       if (!tab || id === this.state.activeTabId || this.attached.includes(id) || tab.lastActiveAt > cutoff) continue
       // Keep tabs that are playing sound (music, calls) or have typed text.
       if (rt?.audible || this.typedIn.has(id) || view.webContents.isCurrentlyAudible()) continue
+      if (this.media?.tabId === id) continue
       this.unload(id, true)
     }
     this.sleepOverBudget()
@@ -862,6 +946,8 @@ export class BrowserShell {
       const tab = this.tab(id)
       if (!tab || id === this.state.activeTabId || this.attached.includes(id)) continue
       if (this.runtime[id]?.audible || this.typedIn.has(id) || view.webContents.isCurrentlyAudible()) continue
+      // Paused from the sidebar or Touch Bar: it would lose its place.
+      if (this.media?.tabId === id) continue
       out.push({ id, view, tab })
     }
     return out
@@ -1653,13 +1739,7 @@ export class BrowserShell {
       {
         label: rt?.muted ? 'Unmute Tab' : 'Mute Tab',
         enabled: loaded,
-        click: () => {
-          const wc = this.views.get(id)?.webContents
-          if (!wc || !rt) return
-          rt.muted = !rt.muted
-          wc.setAudioMuted(rt.muted)
-          this.emit(false)
-        },
+        click: () => this.toggleMute(id),
       },
       { label: 'Open in Default Browser', enabled: isOpenableLink(tab.url), click: () => isOpenableLink(tab.url) && void electronShell.openExternal(tab.url) },
       { type: 'separator' },

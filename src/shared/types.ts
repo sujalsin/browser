@@ -249,6 +249,8 @@ export interface UIState extends PersistedState {
   hoverUrl: string
   /** Goes up whenever the saved passwords change. */
   loginsRev: number
+  /** The tab the play/pause controls act on (playing, or paused from the browser), if any. */
+  media: { tabId: string; playing: boolean } | null
   /** A newer engine worth rebuilding on (e.g. "45.3.0"), or null. */
   engineUpdate: string | null
 }
