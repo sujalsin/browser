@@ -10,7 +10,7 @@
 // The browser is closed just before it is replaced and opened again afterwards;
 // your tabs come back as they were.
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, statSync, accessSync, constants } from 'node:fs'
+import { existsSync, readFileSync, accessSync, constants } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -162,19 +162,22 @@ if (!installOnly) {
 
 }
 
-/** The freshly built app: dist/mac/ (Intel) or dist/mac-arm64/. */
-function builtApp() {
-  const dist = join(root, 'dist')
-  if (!existsSync(dist)) return null
-  const found = readdirSync(dist)
-    .filter((d) => d.startsWith('mac'))
-    .map((d) => join(dist, d, APP))
-    .filter((p) => existsSync(p))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)
-  return found[0] ?? null
-}
-const built = dry ? join(root, 'dist', arch === 'arm64' ? 'mac-arm64' : 'mac', APP) : builtApp()
+/**
+ * The app built for THIS Mac: dist/mac-arm64/ on Apple Silicon, dist/mac/ on
+ * Intel. Never "whichever is newest": an Intel build made earlier for the other
+ * Mac sits right next to it, and installing that one on Apple Silicon runs the
+ * browser through Rosetta (slower, and macOS warns that it will stop opening).
+ */
+const builtDir = join(root, 'dist', arch === 'arm64' ? 'mac-arm64' : 'mac')
+const built = dry || existsSync(join(builtDir, APP)) ? join(builtDir, APP) : null
 if (!built) fail(installOnly ? 'There is no built app in dist/ yet. Run "npm run update" first.' : 'The build finished but no app was found in dist/.')
+
+// Belt and braces: is what is about to be installed really for this Mac's processor?
+if (!dry) {
+  const made = out('lipo', ['-archs', join(built, 'Contents', 'MacOS', 'Browser')])
+  const wanted = arch === 'arm64' ? 'arm64' : 'x86_64'
+  if (made && !made.split(/\s+/).includes(wanted)) fail(`The app in ${builtDir} is built for ${made}, but this Mac needs ${wanted}. Run "npm run update" to build the right one.`)
+}
 
 // Will protected video play? The Widevine signature is asked for during the
 // build, and the build carries on without it; say so here rather than let it
