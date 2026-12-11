@@ -102,7 +102,14 @@ if (committedKey.trim() !== publicPem.trim()) {
   run('git', ['add', 'build/update-key.pub'])
   run('git', ['commit', '-m', 'Release key (public half) for self-updates'])
 }
-run('git', ['push'])
+// Talk to GitHub with the login of the GitHub tool (checked above), for these
+// commands only. Plain git on a Mac that has only ever downloaded the project
+// has no login of its own and would stop to ask for a user name and password,
+// which GitHub no longer accepts.
+const withLogin = ['-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential']
+// Anything published since this copy was last brought up to date comes in first, so the push fits on top.
+run('git', [...withLogin, 'pull', '--rebase'])
+run('git', [...withLogin, 'push'])
 const commit = dry ? '0'.repeat(40) : out('git', ['rev-parse', 'HEAD'])
 if (!dry && !out('git', ['branch', '-r', '--contains', commit])) fail('This commit is not on GitHub yet. Push it first.')
 const remote = out('git', ['remote', 'get-url', 'origin'])
