@@ -381,6 +381,51 @@ function ago(ms: number): string {
   return hours < 36 ? `${hours} hours ago` : `${Math.round(hours / 24)} days ago`
 }
 
+const when = (ms: number) => new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })
+
+/**
+ * The browser's own updates. A newer build that you released from your other
+ * Mac (npm run release) shows up here with a button; nothing installs by itself.
+ */
+function UpdateRow({ state }: { state: UIState }) {
+  const u = state.appUpdate
+  if (!u.builtAt) return null
+  const built = `Built ${when(u.builtAt)}`
+  if (!u.supported) {
+    return (
+      <Row label="This browser" hint={`${built}. This copy cannot update itself; update it with npm run update.`}>
+        <span />
+      </Row>
+    )
+  }
+  const mb = u.next ? Math.round(u.next.size / 2 ** 20) : 0
+  const hint =
+    u.phase === 'available' && u.next
+      ? `A newer build is ready: ${when(u.next.builtAt)} (${mb} MB). Yours: ${when(u.builtAt)}.`
+      : u.phase === 'downloading'
+        ? `Downloading… ${Math.round((u.progress ?? 0) * 100)}%`
+        : u.phase === 'installing'
+          ? 'Installing; the browser will close and open again.'
+          : u.phase === 'error'
+            ? (u.error ?? 'Something went wrong.')
+            : u.phase === 'checking'
+              ? 'Looking for a newer build…'
+              : `${built} · up to date${u.checkedAt ? ` · checked ${ago(u.checkedAt)}` : ''}`
+  return (
+    <Row label="This browser" hint={hint}>
+      {u.phase === 'available' ? (
+        <button className="lib-button primary" onClick={() => dispatch({ type: 'update.install' })}>
+          Install and Restart
+        </button>
+      ) : (
+        <button className="lib-button" disabled={u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'installing'} onClick={() => dispatch({ type: 'update.check' })}>
+          {u.phase === 'checking' ? 'Checking…' : 'Check Now'}
+        </button>
+      )}
+    </Row>
+  )
+}
+
 /**
  * The engine (Chromium) is where security fixes land, and this browser only
  * gets them when it is rebuilt. Says whether that is due, and how to do it.
@@ -701,9 +746,10 @@ function SettingsView({ state }: { state: UIState }) {
         </Section>
 
         <Section title="Security">
+          <UpdateRow state={state} />
           <EngineRow info={info} onChecked={setInfo} />
-          <Row label="Look for engine updates daily" hint="One anonymous request a day to GitHub, where the engine is published. Nothing about you or your browsing is sent.">
-            <Toggle label="Look for engine updates daily" on={s.checkEngineUpdates} onChange={(v) => dispatch({ type: 'settings.update', patch: { checkEngineUpdates: v } })} />
+          <Row label="Look for updates daily" hint="Two anonymous requests a day to GitHub: one for a newer build of the browser, one for a newer engine. Nothing about you or your browsing is sent.">
+            <Toggle label="Look for updates daily" on={s.checkEngineUpdates} onChange={(v) => dispatch({ type: 'settings.update', patch: { checkEngineUpdates: v } })} />
           </Row>
         </Section>
 

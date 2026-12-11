@@ -1,5 +1,6 @@
 import type { EngineInfo } from './engine'
 import type { LinkRule } from './link-rules'
+import type { UpdateState } from './update'
 // State shared between the main process (source of truth) and the UI.
 
 export interface Space {
@@ -254,6 +255,8 @@ export interface UIState extends PersistedState {
   hoverUrl: string
   /** Goes up whenever the saved passwords change. */
   loginsRev: number
+  /** The browser's own updates: what is running, whether something newer is out, progress of installing it. */
+  appUpdate: UpdateState
   /** A short message for the address field, shown for a moment. */
   notice: string
   /** ⌃Tab is being held: the tabs offered, most recently used first, and which is highlighted. */
@@ -381,6 +384,8 @@ export type Action =
   | { type: 'split.swap'; id: string }
   | { type: 'split.resize'; id: string; ratio: number }
   | { type: 'split.drag'; active: boolean }
+  | { type: 'update.check' }
+  | { type: 'update.install' }
   | { type: 'media.toggle'; tabId: string }
   | { type: 'media.mute'; tabId: string }
   | { type: 'media.dismiss' }

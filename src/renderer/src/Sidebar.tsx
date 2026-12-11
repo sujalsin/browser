@@ -288,6 +288,15 @@ export function Sidebar({ state }: { state: UIState }) {
                 <Icon name="archive" />
               </button>
               <DownloadsButton state={state} />
+              {(state.appUpdate.phase === 'available' || state.appUpdate.phase === 'downloading' || state.appUpdate.phase === 'installing') && (
+                <button
+                  className="icon-btn engine-btn app-update"
+                  title={state.appUpdate.phase === 'available' ? 'A newer build of the browser is ready. Click to install it.' : 'Installing the update…'}
+                  onClick={() => dispatch({ type: 'library.open', tab: 'settings' })}
+                >
+                  <Icon name="download" size={15} />
+                </button>
+              )}
               {state.engineUpdate && (
                 <button
                   className="icon-btn engine-btn"

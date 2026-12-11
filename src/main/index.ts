@@ -10,6 +10,7 @@ import { attachIdentityHeaders } from './identity'
 import { QUARANTINE_ATTRIBUTE, quarantineValue } from '../shared/quarantine'
 import { fromInterface } from './interface-guard'
 import { EngineCheck } from './engine-check'
+import { Updater } from './updater'
 import { SWIPE_CHANNEL, SWIPE_ENABLED_CHANNEL, isSwipeDirection } from '../shared/swipe'
 import { KEY_FILE } from './key-check'
 import { KeyGuard } from './key-guard'
@@ -221,6 +222,13 @@ async function start() {
     () => shell?.engineChanged(),
   )
   engine.start()
+  // The browser's own updates, from releases made with `npm run release`. Same daily switch as the engine check.
+  const updater = new Updater({
+    enabled: () => (shell?.settings ?? state.settings).checkEngineUpdates,
+    onChange: () => shell?.engineChanged(),
+    quit: () => app.quit(),
+  })
+  updater.start()
 
   // Shields read settings from whichever window state is current.
   const shields = new Shields(() => (shell ? shell.shieldsSettings : state.shields))
@@ -288,6 +296,7 @@ async function start() {
     created.downloads = downloads
     created.attachPasswords(passwords)
     created.engine = engine
+    created.updater = updater
     created.prepareSession = prepareSession
     created.onSettingsChanged = (settings) => {
       nativeTheme.themeSource = settings.appearance

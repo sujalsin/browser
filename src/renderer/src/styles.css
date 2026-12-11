@@ -1094,6 +1094,11 @@ browser-action-list::part(action):hover {
   color: var(--warn, #c2410c);
 }
 
+/* A newer build of the browser itself: your own release, so the space's colour, not a warning. */
+.engine-btn.app-update {
+  color: var(--accent);
+}
+
 .engine-btn::after {
   content: '';
   position: absolute;

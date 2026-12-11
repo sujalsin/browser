@@ -66,6 +66,7 @@ import { stepSwitcher, switcherOrder } from '../shared/tab-switcher'
 import type { TouchBarInput } from '../shared/touch-bar'
 import { parsePressure, tabsToSleep, type Pressure } from '../shared/memory-guard'
 import type { EngineCheck } from './engine-check'
+import type { Updater } from './updater'
 import { engineUpdateDue } from '../shared/engine'
 import { isOpenableLink } from '../shared/interface-url'
 import type { Passwords } from './passwords'
@@ -214,6 +215,8 @@ export class BrowserShell {
 
   /** Reports when a newer engine (Chromium security fixes) is available. */
   engine: EngineCheck | null = null
+  /** Installs newer builds of the browser itself, from releases you made. */
+  updater: Updater | null = null
 
   engineChanged() {
     this.emit(false)
@@ -416,6 +419,7 @@ export class BrowserShell {
       splitDragging: this.splitDragging,
       auth: this.authQueue[0] ? { host: this.authQueue[0].host, realm: this.authQueue[0].realm, isProxy: this.authQueue[0].isProxy } : null,
       hoverUrl: this.hoverUrl,
+      appUpdate: this.updater?.state ?? { supported: false, phase: 'idle', builtAt: 0, commit: '' },
       notice: this.notice,
       loginsRev: this.loginsRev,
       media: this.media,
@@ -3005,6 +3009,10 @@ export class BrowserShell {
       case 'arc.import':
         this.closeLibrary()
         return void this.importFromArc()
+      case 'update.check':
+        return void this.updater?.check(true)
+      case 'update.install':
+        return void this.updater?.install()
       case 'media.toggle':
         return void this.toggleMedia(String(action.tabId))
       case 'media.mute':

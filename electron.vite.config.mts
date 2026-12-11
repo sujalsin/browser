@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
@@ -25,8 +27,34 @@ const cspPlugin = (): Plugin => ({
     html.replace('<meta charset="UTF-8" />', `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
 })
 
+/**
+ * What this build is, baked into the app: the commit it is made from, when,
+ * where its releases are published and the public half of the release key.
+ * The app's updater compares these with what a release says about itself.
+ */
+function buildInfo() {
+  const git = (...args: string[]) => {
+    try {
+      return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+    } catch {
+      return ''
+    }
+  }
+  const remote = git('remote', 'get-url', 'origin')
+  const repo = /github\.com[:/]([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/.exec(remote)
+  const key = resolve('build/update-key.pub')
+  return {
+    commit: git('rev-parse', 'HEAD') || 'dev',
+    // The release command builds two apps from one code build and gives both the same moment.
+    builtAt: Number(process.env.BROWSER_BUILT_AT) || Date.now(),
+    repo: repo ? `${repo[1]}/${repo[2]}` : '',
+    updateKey: existsSync(key) ? readFileSync(key, 'utf8') : '',
+  }
+}
+
 export default defineConfig({
   main: {
+    define: { __BUILD__: JSON.stringify(buildInfo()) },
     build: {
       // Keep the extension libraries external: they locate their preload scripts
       // inside node_modules at runtime.

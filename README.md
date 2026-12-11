@@ -36,7 +36,42 @@ to another Mac (AirDrop etc.) and macOS says it is damaged or can't be opened, r
 
 To make it your default browser: System Settings → Desktop & Dock → Default web browser.
 
-### Updating: one command
+### Updating every Mac: release once, install with a click
+
+On the Mac you build on (the Apple Silicon one is quickest), after a one-time
+`brew install gh` and `gh auth login`:
+
+```bash
+npm run release
+```
+
+This builds the app for both kinds of Mac, has each signed for protected video, and uploads them
+to a GitHub Release of this project. Every installed copy looks there once a day: when a newer
+build is out, a download arrow appears at the bottom of the sidebar and Settings → Security →
+*This browser* offers **Install and Restart**. It downloads, checks, swaps the app and reopens
+it; your tabs come back as they were. Nothing installs without that click.
+
+A Mac that has never had the browser (or has a copy from before this existed) gets it with:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/sujalsin/browser/main/scripts/install.sh | bash
+```
+
+**Only your releases are accepted.** The first `npm run release` makes a release key. Its secret
+half stays on that Mac (`~/Library/Application Support/Browser Release/update-key.pem`); the public
+half is committed to the project and baked into every build. A copy of the browser installs a
+release only if its list of contents carries that key's signature and the download matches the
+checksum in that list. It also never installs an older build than the one running. Someone who got
+into the GitHub account could upload files, but not ones the browser would accept.
+
+**Keep a copy of the key file somewhere safe** (a password manager's secure note, an encrypted
+disk). If it is lost, `npm run release -- --new-key` makes a new one, and every Mac then needs the
+`curl … | bash` line above once more.
+
+The releases are public, like the project itself. They contain the app only: no settings, tabs,
+passwords or anything else of yours.
+
+### Updating: one command (the Mac you build on)
 
 Once the app is installed, this brings it up to date (newest code, build for this Mac, replace
 the app where it is installed, open it again; your tabs come back as they were):
@@ -437,7 +472,8 @@ entry (Wi-Fi, other apps, iCloud Keychain), and it never deletes its own.
 Nothing about your browsing is reported anywhere. Without you asking, it only fetches:
 
 - filter lists for Shields (GitHub),
-- the daily engine check (GitHub; can be switched off in Settings → Security),
+- the daily engine check and the check for a newer build of the browser (GitHub; both switched
+  off together in Settings → Security),
 - Widevine, the protected-video component (Google's update servers),
 - updates for the extensions you installed (Chrome Web Store),
 - the icons of sites you have open.
