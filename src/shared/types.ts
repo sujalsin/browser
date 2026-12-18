@@ -94,7 +94,7 @@ export interface TabRuntime {
   /** A translation is in progress. */
   translating?: boolean
   /** Set when the main frame failed to load (DNS error, offline, …). */
-  error?: { code: number; description: string; url: string }
+  error?: { code: number; description: string; url: string; /** The browser is still trying by itself. */ retrying?: boolean }
 }
 
 /** A page in history. */
@@ -395,6 +395,7 @@ export type Action =
   | { type: 'setup.import' }
   | { type: 'linkRule.set'; site: string; spaceId: string }
   | { type: 'linkRule.remove'; domain: string }
+  | { type: 'net.online' }
   | { type: 'popups.menu' }
   | { type: 'switcher.pick'; id: string }
   | { type: 'switcher.cancel' }

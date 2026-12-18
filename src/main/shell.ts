@@ -64,7 +64,7 @@ import { BrowserTouchBar } from './touch-bar'
 import { exportSetup, parseSetup } from './setup-transfer'
 import { spaceForLink, withLinkRule } from '../shared/link-rules'
 import { stepSwitcher, switcherOrder } from '../shared/tab-switcher'
-import { MAX_BLOCKED_POPUPS, POPUP_PERMISSION, hadRecentGesture, isTransientLoadError, openTarget, pageMayClose } from '../shared/window-open'
+import { MAX_BLOCKED_POPUPS, POPUP_PERMISSION, RETRY_DELAYS_MS, hadRecentGesture, isRetryableLoadError, isTransientLoadError, openTarget, pageMayClose } from '../shared/window-open'
 import type { TouchBarInput } from '../shared/touch-bar'
 import { parsePressure, tabsToSleep, type Pressure } from '../shared/memory-guard'
 import type { EngineCheck } from './engine-check'
@@ -172,6 +172,8 @@ export class BrowserShell {
   /** True while registering a view with the extension system (see createView). */
   registeringTab = false
   private emitTimer: NodeJS.Timeout | null = null
+  /** Per tab: load its failed page again now (see wireView). Used when the network comes back. */
+  private retries = new Map<string, () => void>()
   /** Tabs whose page was opened by another page (those may close themselves). */
   private openedByPage = new Set<string>()
   /** When a tab was last kept open against its page's wish to close it. */
@@ -673,12 +675,36 @@ export class BrowserShell {
       update({ url: wc.getURL() })
     }
 
+    // A failed load: one quiet retry, then the error is shown while the browser keeps trying by itself.
+    let lastQuiet = 0
+    let attempt = 0
+    let retrying = false
+    let retryTimer: NodeJS.Timeout | null = null
+    const stopRetrying = () => {
+      if (retryTimer) clearTimeout(retryTimer)
+      retryTimer = null
+      attempt = 0
+    }
+    const retryNow = (fresh = false) => {
+      const failed = rt()?.error
+      if (wc.isDestroyed() || !failed) return
+      if (retryTimer) clearTimeout(retryTimer)
+      retryTimer = null
+      if (fresh) attempt = 0
+      // The error stays on screen until a page actually arrives.
+      retrying = true
+      void wc.loadURL(failed.url).catch(() => {})
+    }
+    this.retries.set(id, () => retryNow(true))
+
     wc.on('did-start-loading', () => {
       const r = rt()
       if (r) {
         r.loading = true
-        if (r.error) {
+        // You went somewhere (or pressed Try Again): the old error is history.
+        if (r.error && !retrying) {
           r.error = undefined
+          stopRetrying()
           this.layout()
         }
       }
@@ -692,7 +718,6 @@ export class BrowserShell {
         this.emit(false)
       }
     })
-    let lastRetry = 0
     wc.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
       // -3 = ERR_ABORTED (navigation replaced by another one); not a real failure.
       if (!isMainFrame || code === -3 || !rt()) return
@@ -702,14 +727,23 @@ export class BrowserShell {
         void wc.loadURL(fallback).catch(() => {})
         return
       }
-      // Passing network trouble (Wi-Fi changed, the Mac just woke, the connection was
-      // cut): try once more quietly before saying anything.
-      if (isTransientLoadError(code) && Date.now() - lastRetry > 30_000) {
-        lastRetry = Date.now()
-        setTimeout(() => !wc.isDestroyed() && wc.getURL() === '' ? void wc.loadURL(url).catch(() => {}) : !wc.isDestroyed() && wc.reload(), 900)
+      const wasRetry = retrying
+      retrying = false
+      const retryable = isRetryableLoadError(code)
+      // Passing trouble (Wi-Fi changed, the Mac just woke, a lookup that was not
+      // ready yet): try once more quietly before saying anything.
+      if (retryable && !wasRetry && Date.now() - lastQuiet > 30_000) {
+        lastQuiet = Date.now()
+        setTimeout(() => !wc.isDestroyed() && void wc.loadURL(url).catch(() => {}), isTransientLoadError(code) ? 900 : 600)
         return
       }
-      rt().error = { code, description, url }
+      // Then say so, and keep trying in the background for a while.
+      const more = retryable && attempt < RETRY_DELAYS_MS.length
+      rt().error = { code, description, url, retrying: more }
+      if (more) {
+        if (retryTimer) clearTimeout(retryTimer)
+        retryTimer = setTimeout(() => retryNow(), RETRY_DELAYS_MS[attempt++])
+      }
       update({ url, title: displayHost(url), favicon: undefined }) // nothing loaded: no icon to show
       this.layout()
     })
@@ -723,6 +757,13 @@ export class BrowserShell {
     // tab waking from sleep keeps its saved icon until its page says otherwise.
     let icon = this.tab(id)?.favicon
     wc.on('did-navigate', (_e, url, httpResponseCode) => {
+      // A page arrived (also when it was one of the browser's own retries).
+      retrying = false
+      stopRetrying()
+      if (rt()?.error) {
+        rt().error = undefined
+        this.layout()
+      }
       this.typedIn.delete(id)
       if (rt()) rt().translated = undefined // a new page starts untranslated
       // Pages that aren't websites (blank, page source) announce nothing and have no icon.
@@ -920,6 +961,7 @@ export class BrowserShell {
     }
     this.views.delete(id)
     this.typedIn.delete(id)
+    this.retries.delete(id)
     this.openedByPage.delete(id)
     if (this.media?.tabId === id) this.media = null
     if (alive) this.boostCss.delete(wc.id)
@@ -1420,6 +1462,11 @@ export class BrowserShell {
     if (created[0]) this.switchSpace(created[0])
     this.emit()
     await dialog.showMessageBox(this.win, { type: 'info', message: 'Setup imported', detail: `Added ${parts.join(', ')}.` })
+  }
+
+  /** The network is back (or the Mac woke): pages showing "can't reach this site" are tried again at once. */
+  retryFailedLoads(): void {
+    for (const [id, retry] of this.retries) if (this.runtime[id]?.error && isRetryableLoadError(this.runtime[id].error!.code)) retry()
   }
 
   /** Take the page that fills the screen (a video) out of full screen. */
@@ -3159,6 +3206,8 @@ export class BrowserShell {
       case 'linkRule.remove':
         this.state.linkRules = (this.state.linkRules ?? []).filter((r) => r.domain !== action.domain)
         return this.emit()
+      case 'net.online':
+        return this.retryFailedLoads()
       case 'popups.menu':
         return this.popupMenu()
       case 'switcher.pick':

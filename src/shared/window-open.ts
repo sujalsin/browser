@@ -89,3 +89,29 @@ const TRANSIENT = new Set([
   -356, // ERR_QUIC_PROTOCOL_ERROR
 ])
 export const isTransientLoadError = (code: number): boolean => TRANSIENT.has(code)
+
+/**
+ * "Can't reach this site" errors: the name could not be looked up, there is
+ * no connection, nothing answered. Often the address is simply wrong, and as
+ * often the network was not ready for a moment (the Mac just woke, Wi-Fi or a
+ * VPN was still connecting). The browser cannot tell which, so it shows the
+ * error AND keeps trying for a while by itself, as Chrome's error page does.
+ */
+const UNREACHABLE = new Set([
+  -7, // ERR_TIMED_OUT
+  -15, // ERR_SOCKET_NOT_CONNECTED
+  -102, // ERR_CONNECTION_REFUSED
+  -105, // ERR_NAME_NOT_RESOLVED
+  -106, // ERR_INTERNET_DISCONNECTED
+  -109, // ERR_ADDRESS_UNREACHABLE
+  -111, // ERR_TUNNEL_CONNECTION_FAILED
+  -118, // ERR_CONNECTION_TIMED_OUT
+  -130, // ERR_PROXY_CONNECTION_FAILED
+  -137, // ERR_NAME_RESOLUTION_FAILED
+])
+
+/** Is this a failure the browser should keep retrying by itself? */
+export const isRetryableLoadError = (code: number): boolean => TRANSIENT.has(code) || UNREACHABLE.has(code)
+
+/** Waits before each further try while the error stays on screen (then it stops; "Try Again" and the network coming back still work). */
+export const RETRY_DELAYS_MS = [2000, 6000, 20_000, 60_000]

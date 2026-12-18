@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GESTURE_WINDOW_MS, hadRecentGesture, isTransientLoadError, openTarget, pageMayClose, type OpenRequest } from './window-open'
+import { GESTURE_WINDOW_MS, hadRecentGesture, isRetryableLoadError, isTransientLoadError, openTarget, pageMayClose, type OpenRequest } from './window-open'
 
 const req = (over: Partial<OpenRequest>): OpenRequest => ({ disposition: 'foreground-tab', features: '', frameName: '', hasPostBody: false, from: 'tab', peekFromPinned: true, ...over })
 
@@ -50,6 +50,16 @@ describe('may a page close its own tab', () => {
   it('no if you opened it and browsed in it', () => {
     expect(pageMayClose({ openedByPage: false, canGoBack: true, canGoForward: false })).toBe(false)
     expect(pageMayClose({ openedByPage: false, canGoBack: false, canGoForward: true })).toBe(false)
+  })
+})
+
+describe('errors the browser keeps retrying by itself', () => {
+  it('a name that could not be looked up, no connection, nothing answering', () => {
+    // -105 is ERR_NAME_NOT_RESOLVED: as often a network that was not ready as a wrong address.
+    for (const code of [-105, -106, -102, -118, -137, -21, -101]) expect(isRetryableLoadError(code)).toBe(true)
+  })
+  it('not a bad certificate, a blocked page or a page that is simply broken', () => {
+    for (const code of [-3, -20, -200, -202, -310, -501]) expect(isRetryableLoadError(code)).toBe(false)
   })
 })
 

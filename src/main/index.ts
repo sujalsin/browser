@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { app, components, ipcMain, nativeTheme, session } from 'electron'
+import { app, components, ipcMain, nativeTheme, powerMonitor, session } from 'electron'
 import { existsSync } from 'node:fs'
 import { join, parse } from 'node:path'
 import { ElectronChromeExtensions } from 'electron-chrome-extensions'
@@ -230,6 +230,8 @@ async function start() {
     quit: () => app.quit(),
   })
   updater.start()
+  // Waking from sleep: the network takes a moment; then pages that could not be reached are tried again.
+  powerMonitor.on('resume', () => setTimeout(() => shell?.retryFailedLoads(), 2500))
 
   // Shields read settings from whichever window state is current.
   const shields = new Shields(() => (shell ? shell.shieldsSettings : state.shields))

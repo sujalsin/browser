@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useEffect, type CSSProperties } from 'react'
 import { SIDEBAR_TOP_HEIGHT, SIDEBAR_WIDTH, pageFrame } from '../../shared/constants'
 import type { TabRuntime, UIState } from '../../shared/types'
 import { displayHost } from '../../shared/url'
@@ -43,6 +43,12 @@ export function themeStyle(state: UIState): CSSProperties {
 
 export function App() {
   const state = useBrowserState()
+  // The network came back: pages that could not be reached are tried again straight away.
+  useEffect(() => {
+    const online = () => dispatch({ type: 'net.online' })
+    window.addEventListener('online', online)
+    return () => window.removeEventListener('online', online)
+  }, [])
   if (!state) return null
   const hidden = !state.sidebarVisible && !state.htmlFullscreen
   return (
@@ -73,6 +79,7 @@ function LoadError({ error }: { error: NonNullable<TabRuntime['error']> }) {
         <h1>{offline ? 'Can’t reach this site' : 'This page didn’t load'}</h1>
         <p className="error-url">{displayHost(error.url)}</p>
         <p className="error-code">{error.description}</p>
+        {error.retrying && <p className="error-retrying">Still trying by itself…</p>}
         <button className="primary-btn" onClick={() => dispatch({ type: 'nav.reload' })}>
           Try Again
         </button>

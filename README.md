@@ -310,6 +310,11 @@ They are compiled on a background thread and cached, so they don't slow down sta
 - **Embedded frames start cheaply.** Each frame in a page runs one small start-up script and does
   not wait on the browser for it (under a millisecond per frame, measured; it was 4.6 ms).
 - **No build-up on busy pages.** A hiding rule goes into a page once, however often the page changes.
+- **"Can't reach this site" heals itself.** When a site's name cannot be looked up or nothing
+  answers (often just a network that was not ready: the Mac woke, Wi-Fi or a VPN was still
+  connecting), the browser tries once more quietly, then shows the error and keeps trying a few
+  more times, further and further apart, and again the moment the network comes back or the Mac
+  wakes. The page opens by itself when it can.
 - **Animations move, they don't resize.** The sidebar slide changes the page's size once, not on
   every frame, and all motion is skipped if macOS is set to reduce motion.
 

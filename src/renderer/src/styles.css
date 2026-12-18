@@ -1323,6 +1323,12 @@ browser-action-list::part(action):hover {
   color: var(--text-faint);
 }
 
+.error-retrying {
+  margin-top: -6px;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
 .private-note {
   margin: 0 auto 12px;
 }
