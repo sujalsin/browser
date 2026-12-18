@@ -4,3 +4,4 @@ import './shields' // first: its scriptlets must be in place before the page's s
 import './no-drag'
 import './logins'
 import './swipe'
+import './gesture'

@@ -358,6 +358,7 @@ function AddressField({ state, active, rt }: { state: UIState; active?: Tab; rt?
           <span className="url-placeholder">Search or enter URL…</span>
         )}
       </button>
+      <PopupsButton state={state} />
       <ShieldsButton state={state} />
     </div>
   )
@@ -654,6 +655,19 @@ function ArchivePanel({ state }: { state: UIState }) {
         ))}
       </ul>
     </div>
+  )
+}
+
+/** The page tried to open windows by itself and was stopped: offers them, and "always allow". */
+function PopupsButton({ state }: { state: UIState }) {
+  const active = state.tabs.find((t) => t.id === state.activeTabId)
+  const count = active ? (state.runtime[active.id]?.popups?.length ?? 0) : 0
+  if (!count) return null
+  return (
+    <button className="shields-btn popups-btn" title={`${count === 1 ? 'A pop-up was' : `${count} pop-ups were`} blocked on this page. Click to open or allow.`} onClick={() => dispatch({ type: 'popups.menu' })}>
+      <Icon name="external" size={14} />
+      <span className="shields-count">{count}</span>
+    </button>
   )
 }
 

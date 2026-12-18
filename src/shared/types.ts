@@ -87,6 +87,8 @@ export interface TabRuntime {
   muted: boolean
   /** Ads/trackers blocked on the current page. */
   blocked: number
+  /** Windows this page tried to open by itself and was not allowed to (their addresses). */
+  popups?: string[]
   /** Language name the page is currently translated to, if it is. */
   translated?: string
   /** A translation is in progress. */
@@ -393,6 +395,7 @@ export type Action =
   | { type: 'setup.import' }
   | { type: 'linkRule.set'; site: string; spaceId: string }
   | { type: 'linkRule.remove'; domain: string }
+  | { type: 'popups.menu' }
   | { type: 'switcher.pick'; id: string }
   | { type: 'switcher.cancel' }
   | { type: 'preview.close' }

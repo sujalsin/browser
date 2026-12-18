@@ -296,6 +296,7 @@ const PERMISSION_NAMES: Record<string, string> = {
   midiSysex: 'MIDI devices',
   'idle-detection': 'Idle detection',
   'window-management': 'Displays & window placement',
+  popups: 'Pop-ups',
 }
 
 const SETTINGS_SECTIONS = ['General', 'Appearance', 'Tabs & Performance', 'Shields', 'Site Permissions', 'Privacy', 'Security']

@@ -971,6 +971,11 @@ browser-action-list::part(action):hover {
 
 /* Footer: Library and downloads, the spaces, new space */
 
+/* A window the page tried to open by itself. */
+.popups-btn {
+  color: var(--warn);
+}
+
 .url-text.notice {
   color: var(--accent);
   font-weight: 550;

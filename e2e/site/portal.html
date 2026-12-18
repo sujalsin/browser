@@ -1,0 +1,15 @@
+<!doctype html><title>University portal</title>
+<h1>Portal</h1><button id="pay">Make a payment</button><button id="tab">Open help in a new tab</button><a id="link" href="/pay.html?from=link" target="_blank">Statement</a>
+<form id="form" method="get" action="/pay.html" target="payWindow"><input type="hidden" name="from" value="form"><button id="submit">Pay by form</button></form>
+<button id="selfclose">Pay, window closes itself</button>
+<script>
+  window.events = []
+  addEventListener('message', (e) => { window.events.push(e.data); document.title = 'University portal (' + window.events.join(',') + ')' })
+  document.getElementById('pay').onclick = () => { window.pay = window.open('/pay.html?from=button', 'payWindow', 'width=500,height=600') }
+  document.getElementById('selfclose').onclick = () => { window.open('/pay.html?from=selfclose&close=1') }
+  document.getElementById('tab').onclick = () => { window.help = window.open('/pay.html?from=tab') }
+  // What some portals do: open a window by themselves, with nobody clicking.
+  if (location.search.includes('auto')) setTimeout(() => { window.auto = window.open('/pay.html?from=timer&close=1', 'payWindow') }, 1500)
+  // …and a session that "ends" by trying to close the page.
+  if (location.search.includes('timeout')) setTimeout(() => window.close(), 1500)
+</script>

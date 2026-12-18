@@ -20,6 +20,7 @@ import type {
   Query,
   Settings,
   ShieldsSettings,
+  Space,
   Tab,
   TabRuntime,
   TaskInfo,
@@ -56,13 +57,14 @@ import {
 import { ARC_DEFAULT_PROFILE, applyArcPlan, arcHistoryPath, countPlan, parseArcSidebar, readArcHistory } from './arc-import'
 import type { BrowserDB } from './db'
 import type { Downloads } from './downloads'
-import { forgetPartitionPermissions, forgetPermission } from './permissions'
+import { forgetPartitionPermissions, forgetPermission, getPermission, setPermission } from './permissions'
 import { pagePreferences } from './page-prefs'
 import { lockInterface } from './interface-guard'
 import { BrowserTouchBar } from './touch-bar'
 import { exportSetup, parseSetup } from './setup-transfer'
 import { spaceForLink, withLinkRule } from '../shared/link-rules'
 import { stepSwitcher, switcherOrder } from '../shared/tab-switcher'
+import { MAX_BLOCKED_POPUPS, POPUP_PERMISSION, hadRecentGesture, isTransientLoadError, openTarget, pageMayClose } from '../shared/window-open'
 import type { TouchBarInput } from '../shared/touch-bar'
 import { parsePressure, tabsToSleep, type Pressure } from '../shared/memory-guard'
 import type { EngineCheck } from './engine-check'
@@ -170,6 +172,12 @@ export class BrowserShell {
   /** True while registering a view with the extension system (see createView). */
   registeringTab = false
   private emitTimer: NodeJS.Timeout | null = null
+  /** Tabs whose page was opened by another page (those may close themselves). */
+  private openedByPage = new Set<string>()
+  /** When a tab was last kept open against its page's wish to close it. */
+  private keptOpen = new Map<string, number>()
+  /** When someone last clicked or pressed a key in a page (what entitles the page to open a window). */
+  private gestures = new WeakMap<WebContents, number>()
   /** The tab the play/pause controls act on: the one playing, or the one last paused from here. */
   private media: { tabId: string; playing: boolean } | null = null
   private touchBar: BrowserTouchBar | null = null
@@ -298,6 +306,9 @@ export class BrowserShell {
     this.win.on('resize', () => this.layout())
     for (const ev of ['enter-full-screen', 'leave-full-screen'] as const) {
       this.win.on(ev as 'enter-full-screen', () => {
+        // macOS moves the window to a screen of its own for a full-screen video and
+        // can leave the keyboard with the window instead of the page: hand it back.
+        if (ev === 'enter-full-screen' && this.fullscreenTab) this.views.get(this.fullscreenTab)?.webContents.focus()
         this.applyWindowButtons()
         this.syncEdgeWatch()
         this.layout()
@@ -613,16 +624,22 @@ export class BrowserShell {
     return view
   }
 
-  private createView(tab: Tab, adopt?: { webContents?: WebContents; webPreferences?: Electron.WebPreferences }): WebContentsView {
+  private createView(tab: Tab, adopt?: { webContents?: WebContents; webPreferences?: Electron.WebPreferences; view?: WebContentsView }): WebContentsView {
     const partition = this.partitionOf(tab)
-    const view = new WebContentsView({
-      webPreferences: { ...adopt?.webPreferences, ...pagePreferences(partition) },
-      ...(adopt?.webContents ? { webContents: adopt.webContents } : {}),
-    })
+    const view =
+      adopt?.view ??
+      new WebContentsView({
+        webPreferences: { ...adopt?.webPreferences, ...pagePreferences(partition) },
+        ...(adopt?.webContents ? { webContents: adopt.webContents } : {}),
+      })
     view.setBackgroundColor('#ffffff')
     this.views.set(tab.id, view)
-    this.runtime[tab.id] = { loaded: true, loading: true, canGoBack: false, canGoForward: false, audible: false, muted: false, blocked: 0 }
-    this.wireView(tab.id, view)
+    const wc = view.webContents
+    // A view that is already showing a page (moved in from Peek) starts with that page's state.
+    this.runtime[tab.id] = adopt?.view
+      ? { loaded: true, loading: wc.isLoading(), canGoBack: wc.navigationHistory.canGoBack(), canGoForward: wc.navigationHistory.canGoForward(), audible: wc.isCurrentlyAudible(), muted: wc.isAudioMuted(), blocked: 0 }
+      : { loaded: true, loading: true, canGoBack: false, canGoForward: false, audible: false, muted: false, blocked: 0 }
+    this.wireView(tab.id, view, !!adopt?.view)
     // Registering the first tab makes the extension system "select" it; that
     // must not steal focus from the tab the user is actually on.
     this.registeringTab = true
@@ -635,7 +652,7 @@ export class BrowserShell {
     return view
   }
 
-  private wireView(id: string, view: WebContentsView) {
+  private wireView(id: string, view: WebContentsView, hasContextMenu = false) {
     const wc = view.webContents
     const rt = () => this.runtime[id]
     /** Write to history, unless this is a private tab. */
@@ -669,11 +686,13 @@ export class BrowserShell {
     })
     wc.on('did-start-navigation', (e) => {
       // New page: reset its Shields counter.
-      if (e.isMainFrame && !e.isSameDocument && rt() && rt().blocked) {
+      if (e.isMainFrame && !e.isSameDocument && rt() && (rt().blocked || rt().popups)) {
         rt().blocked = 0
+        rt().popups = undefined
         this.emit(false)
       }
     })
+    let lastRetry = 0
     wc.on('did-fail-load', (_e, code, description, url, isMainFrame) => {
       // -3 = ERR_ABORTED (navigation replaced by another one); not a real failure.
       if (!isMainFrame || code === -3 || !rt()) return
@@ -681,6 +700,13 @@ export class BrowserShell {
       const fallback = this.shields?.httpFallback(url, code)
       if (fallback) {
         void wc.loadURL(fallback).catch(() => {})
+        return
+      }
+      // Passing network trouble (Wi-Fi changed, the Mac just woke, the connection was
+      // cut): try once more quietly before saying anything.
+      if (isTransientLoadError(code) && Date.now() - lastRetry > 30_000) {
+        lastRetry = Date.now()
+        setTimeout(() => !wc.isDestroyed() && wc.getURL() === '' ? void wc.loadURL(url).catch(() => {}) : !wc.isDestroyed() && wc.reload(), 900)
         return
       }
       rt().error = { code, description, url }
@@ -797,6 +823,8 @@ export class BrowserShell {
       this.fullscreenTab = id
       this.syncEdgeWatch()
       this.layout()
+      // The keyboard goes to the page that fills the screen, so Esc and the player's own keys reach it.
+      if (!wc.isDestroyed()) wc.focus()
       this.emit(false)
     })
     wc.on('leave-html-full-screen', () => {
@@ -808,7 +836,20 @@ export class BrowserShell {
     // The site closed this page itself (window.close(), or the page that opened it did).
     // When we destroy a page ourselves (sleep, close), it has left `views` by then.
     wc.once('destroyed', () => {
-      if (!this.closing && !this.win.isDestroyed() && this.views.get(id) === view) this.closeTab(id)
+      if (this.closing || this.win.isDestroyed() || this.views.get(id) !== view) return
+      const last = this.runtime[id]
+      const now = Date.now()
+      // As in Chrome, a page may only close a tab that a page opened, or one that
+      // has shown a single page. A tab you opened and browsed in stays: its page
+      // is loaded again. (Once: a page that closes itself again straight away
+      // would otherwise reload for ever.)
+      const keep = !pageMayClose({ openedByPage: this.openedByPage.has(id), canGoBack: !!last?.canGoBack, canGoForward: !!last?.canGoForward }) && now - (this.keptOpen.get(id) ?? 0) > 15_000
+      if (!keep) return this.closeTab(id)
+      this.keptOpen.set(id, now)
+      const wasActive = this.state.activeTabId === id
+      this.unload(id, true)
+      if (wasActive) this.activate(id)
+      this.flash('This page tried to close its tab. It was kept open.', 4000)
     })
     wc.on('render-process-gone', (_e, details) => {
       if (details.reason === 'clean-exit') return
@@ -818,42 +859,42 @@ export class BrowserShell {
       if (wasActive) this.activate(id)
     })
 
-    wc.setWindowOpenHandler(({ url, disposition, features }) => {
-      // Popups with explicit size (OAuth / "Sign in with …") stay real popups
-      // so window.opener keeps working.
-      if (disposition === 'new-window' && features) {
-        return {
-          action: 'allow',
-          createWindow: (options) => this.openPopup(id, options as PopupOptions),
-        }
-      }
+    wc.setWindowOpenHandler((details) => {
+      const { url } = details
       const opener = this.tab(id)
-      // ⇧-click, and new-tab links from pinned tabs / favorites (Arc behavior), open in Peek.
-      const fromPinned = opener && opener.kind !== 'today' && this.state.settings.peekFromPinned
-      if (disposition === 'new-window' || (fromPinned && (disposition === 'foreground-tab' || disposition === 'background-tab'))) {
-        this.openPreview(url, this.partitionOf(opener ?? this.activeTab()!))
-        return { action: 'deny' }
-      }
-      if (disposition === 'background-tab') {
+      const space = this.state.spaces.find((sp) => sp.id === opener?.spaceId) ?? this.space()
+      if (!this.mayOpenWindow(wc, url, id)) return { action: 'deny' }
+      const target = openTarget({
+        disposition: details.disposition,
+        features: details.features,
+        frameName: details.frameName,
+        hasPostBody: !!details.postBody,
+        from: opener && opener.kind !== 'today' ? 'pinned' : 'tab',
+        peekFromPinned: this.state.settings.peekFromPinned,
+      })
+      // ⌘-click: a tab behind this one, loaded on its own.
+      if (target === 'background-tab') {
         this.openTab(url, { activate: false, afterTabId: id })
         return { action: 'deny' }
       }
-      // Foreground tab: adopt the new WebContents so window.opener still works.
+      // Everything else is the very page the site opened, so the two stay
+      // linked (window.opener, posted forms, the opener closing it when done).
       return {
         action: 'allow',
         createWindow: (options) => {
+          const adopted = (options as PopupOptions).webContents
+          if (target === 'popup') return this.openPopup(space, options as PopupOptions)
+          if (target === 'peek') return this.openPreview(url, space.partition, adopted)
           const tab = this.insertTab(url, { afterTabId: id })
-          const child = this.createView(tab, {
-            webContents: (options as { webContents?: WebContents }).webContents,
-            webPreferences: options.webPreferences,
-          })
+          const child = this.createView(tab, { webContents: adopted, webPreferences: options.webPreferences })
+          this.openedByPage.add(tab.id)
           this.activate(tab.id)
           return child.webContents
         },
       }
     })
 
-    attachWebContextMenu(this, wc)
+    if (!hasContextMenu) attachWebContextMenu(this, wc)
   }
 
   /**
@@ -879,6 +920,7 @@ export class BrowserShell {
     }
     this.views.delete(id)
     this.typedIn.delete(id)
+    this.openedByPage.delete(id)
     if (this.media?.tabId === id) this.media = null
     if (alive) this.boostCss.delete(wc.id)
     delete this.runtime[id]
@@ -1380,6 +1422,101 @@ export class BrowserShell {
     await dialog.showMessageBox(this.win, { type: 'info', message: 'Setup imported', detail: `Added ${parts.join(', ')}.` })
   }
 
+  /** Take the page that fills the screen (a video) out of full screen. */
+  exitHtmlFullscreen(): void {
+    const wc = this.fullscreenTab ? this.views.get(this.fullscreenTab)?.webContents : undefined
+    if (!wc || wc.isDestroyed()) return
+    // Asked of the page itself; a player inside a frame is covered, since the page owns the full-screen state.
+    void wc.executeJavaScript('document.fullscreenElement && document.exitFullscreen().catch(() => {})', true).catch(() => {})
+  }
+
+  // ───────────────────────────── windows that pages open ─────────────────────────────
+
+  /** A page reports a real click or key press (preload/gesture.ts). */
+  noteGesture(wc: WebContents): void {
+    this.gestures.set(wc, Date.now())
+  }
+
+  /**
+   * May this page open a window now? Yes after a click or key press in it, or
+   * if you allowed pop-ups for the site. Otherwise it is stopped and, for a
+   * tab, remembered so the address field can offer it (see `popupMenu`).
+   */
+  private mayOpenWindow(wc: WebContents, url: string, tabId?: string): boolean {
+    if (hadRecentGesture(this.gestures.get(wc), Date.now())) return true
+    const opener = wc.getURL()
+    // Extensions, and pages that are not websites, are not held to this.
+    if (!/^https?:/i.test(opener)) return true
+    let origin = ''
+    try {
+      origin = new URL(opener).origin
+    } catch {
+      return true
+    }
+    if (getPermission(this.partitionForWebContents(wc), origin, POPUP_PERMISSION) === true) return true
+    const rt = tabId ? this.runtime[tabId] : undefined
+    if (rt && /^https?:/i.test(url)) {
+      rt.popups = [...(rt.popups ?? []).filter((u) => u !== url), url].slice(-MAX_BLOCKED_POPUPS)
+      this.emit(false)
+    }
+    return false
+  }
+
+  /**
+   * For pages that live outside tabs (Little Arc, pop-up windows): whatever
+   * they open is a window of its own that stays linked to them, never a
+   * replacement of the page that opened it.
+   */
+  private popupsOnly(wc: WebContents, space: Space): Parameters<WebContents['setWindowOpenHandler']>[0] {
+    return (details) => {
+      if (!this.mayOpenWindow(wc, details.url)) return { action: 'deny' }
+      return { action: 'allow', createWindow: (options) => this.openPopup(space, options as PopupOptions) }
+    }
+  }
+
+  /** The menu behind "pop-up blocked" in the address field. */
+  popupMenu(): void {
+    const tab = this.activeTab()
+    const wc = this.activeWebContents()
+    const blocked = tab ? (this.runtime[tab.id]?.popups ?? []) : []
+    if (!tab || !wc || !blocked.length) return
+    let origin = ''
+    try {
+      origin = new URL(wc.getURL()).origin
+    } catch {
+      return
+    }
+    const partition = this.partitionOf(tab)
+    const short = (u: string) => {
+      const text = u.replace(/^https?:\/\/(www\.)?/, '')
+      return text.length > 60 ? `${text.slice(0, 59)}…` : text
+    }
+    const forget = () => {
+      const rt = this.runtime[tab.id]
+      if (rt) rt.popups = undefined
+      this.emit(false)
+    }
+    Menu.buildFromTemplate([
+      { label: `${displayHost(origin)} tried to open ${blocked.length === 1 ? 'a window' : `${blocked.length} windows`} by itself`, enabled: false },
+      { type: 'separator' },
+      ...blocked.map((u) => ({
+        label: `Open ${short(u)}`,
+        click: () => {
+          this.openTab(u, { afterTabId: tab.id })
+        },
+      })),
+      { type: 'separator' as const },
+      {
+        label: `Always Allow Pop-ups from ${displayHost(origin)}`,
+        click: () => {
+          setPermission(partition, origin, POPUP_PERMISSION, true)
+          forget()
+        },
+      },
+      { label: 'Dismiss', click: forget },
+    ]).popup({ window: this.win })
+  }
+
   /** ⌃Tab: the tab switcher (see shared/tab-switcher.ts). Each press moves the highlight; letting go of ⌃ goes there. */
   private switcher: { ids: string[]; index: number } | null = null
 
@@ -1419,6 +1556,9 @@ export class BrowserShell {
 
   /** Every key event in the window passes here (see index.ts); only the switcher cares. */
   keyEvent(input: Electron.Input): void {
+    // Esc leaves a full-screen video, wherever the keyboard happens to be
+    // (the engine only does this itself while the page has the keyboard).
+    if (this.fullscreenTab && input.type === 'keyDown' && input.key === 'Escape') this.exitHtmlFullscreen()
     if (!this.switcher) return
     if (input.type === 'keyUp' && input.key === 'Control') this.endSwitcher()
     else if (input.type === 'keyDown' && input.key === 'Escape') this.endSwitcher({ cancel: true })
@@ -2375,19 +2515,28 @@ export class BrowserShell {
     }
   }
 
-  /** Show `url` in a floating card over the page (Arc's Peek). */
-  openPreview(url: string, partition: string) {
+  /**
+   * Show a page in a floating card over the current one (Arc's Peek).
+   * With `adopt`, the card shows the very page a site just opened, still linked
+   * to the page that opened it; without, `url` is loaded fresh (⇧-click from
+   * the right-click menu, "Open Link in Peek").
+   */
+  openPreview(url: string, partition: string, adopt?: WebContents): WebContents {
     if (this.commandBar) this.closeCommandBar()
     if (this.library) this.closeLibrary()
     this.closeFind()
-    if (this.previewView && this.previewPartition !== partition) this.destroyPreview()
+    // An adopted page comes with its own view; so does a different profile.
+    if (this.previewView && (adopt || this.previewPartition !== partition)) this.destroyPreview()
     if (!this.previewView) {
-      const view = new WebContentsView({ webPreferences: pagePreferences(partition) })
+      const view = adopt ? new WebContentsView({ webContents: adopt }) : new WebContentsView({ webPreferences: pagePreferences(partition) })
       view.setBackgroundColor('#ffffff')
       view.setBorderRadius(VIEW_RADIUS)
       const wc = view.webContents
+      // Everything below belongs to the card. Once the page moves into a tab
+      // ("Open in New Tab") it is the tab's, and these stand down.
+      const mine = () => this.previewView === view
       const sync = () => {
-        if (!this.preview || wc.isDestroyed()) return
+        if (!mine() || !this.preview || wc.isDestroyed()) return
         this.preview.url = wc.getURL() || this.preview.url
         this.preview.title = wc.getTitle()
         this.preview.loading = wc.isLoading()
@@ -2396,32 +2545,40 @@ export class BrowserShell {
       }
       wc.on('did-start-loading', sync)
       wc.on('did-stop-loading', sync)
-      wc.on('dom-ready', () => void this.applyBoosts(wc, true))
+      wc.on('dom-ready', () => mine() && void this.applyBoosts(wc, true))
       wc.on('did-navigate', sync)
       wc.on('did-navigate-in-page', sync)
       wc.on('page-title-updated', sync)
       wc.on('before-input-event', (e, input) => {
-        if (input.type === 'keyDown' && input.key === 'Escape') {
+        if (mine() && input.type === 'keyDown' && input.key === 'Escape') {
           e.preventDefault()
           this.closePreview()
         }
       })
-      // Links that would open yet another tab replace the preview instead.
-      wc.setWindowOpenHandler(({ url: next }) => {
-        void wc.loadURL(next).catch(() => {})
-        return { action: 'deny' }
+      // The page closed itself, or the page that opened it closed it (a payment or sign-in that is done).
+      wc.once('destroyed', () => mine() && this.closePreview())
+      // Whatever the previewed page opens gets a window of its own and stays linked to it.
+      wc.setWindowOpenHandler((details) => {
+        if (!mine() || !this.mayOpenWindow(wc, details.url)) return { action: 'deny' }
+        return { action: 'allow', createWindow: (options) => this.openPopup(this.spaceOfPartition(this.previewPartition), options as PopupOptions) }
       })
       attachWebContextMenu(this, wc)
       this.previewView = view
       this.previewPartition = partition
     }
     this.preview = { url, title: url, loading: true, canGoBack: false }
-    void this.previewView.webContents.loadURL(url).catch(() => {})
+    if (!adopt) void this.previewView.webContents.loadURL(url).catch(() => {})
     this.ensureOverlay()
     this.raiseFloating()
     this.layout()
     this.previewView.webContents.focus()
     this.emitNow()
+    return this.previewView.webContents
+  }
+
+  /** A space that uses this profile (for the name and colour shown on a pop-up window). */
+  private spaceOfPartition(partition: string): Space {
+    return this.state.spaces.find((sp) => sp.partition === partition) ?? this.space()
   }
 
   private previewPartition = ''
@@ -2451,6 +2608,7 @@ export class BrowserShell {
           this.record((db) => (title ? db.setTitle(pageUrl, title) : db.addVisit(pageUrl, '')))
         },
         wirePage: (wc) => attachWebContextMenu(this, wc),
+        onWindowOpen: (wc) => this.popupsOnly(wc, space),
       },
       url,
     )
@@ -2465,9 +2623,7 @@ export class BrowserShell {
    * already made its page (`options.webContents`), tied to the page that opened
    * it; it is shown in a small window of ours that says whose page it is.
    */
-  private openPopup(openerTabId: string, options: PopupOptions): WebContents {
-    const opener = this.tab(openerTabId)
-    const space = this.state.spaces.find((sp) => sp.id === opener?.spaceId) ?? this.space()
+  private openPopup(space: Space, options: PopupOptions): WebContents {
     const little = new LittleWindow({
       rendererUrl: this.rendererUrl,
       partition: space.partition,
@@ -2477,6 +2633,7 @@ export class BrowserShell {
       onToMain: () => {},
       onVisit: () => {}, // sign-in windows don't belong in history
       wirePage: (wc) => attachWebContextMenu(this, wc),
+      onWindowOpen: (wc) => this.popupsOnly(wc, space),
       popup: { webContents: options.webContents, width: options.width, height: options.height },
     })
     this.littles.add(little)
@@ -2537,15 +2694,27 @@ export class BrowserShell {
     this.previewView = null
     if (!view) return
     if (!this.win.isDestroyed()) this.win.contentView.removeChildView(view)
-    if (!view.webContents.isDestroyed()) view.webContents.close()
+    // When the page closed itself there is no page left to close.
+    const wc = view.webContents as WebContents | undefined
+    if (wc && !wc.isDestroyed()) wc.close()
   }
 
   /** "Open in New Tab": keep reading the previewed page as a normal tab. */
   previewToTab() {
-    if (!this.preview) return
-    const url = this.previewView?.webContents.getURL() || this.preview.url
-    this.closePreview()
-    this.openTab(url, { afterTabId: this.state.activeTabId ?? undefined })
+    const view = this.previewView
+    if (!this.preview || !view || view.webContents.isDestroyed()) return
+    const url = view.webContents.getURL() || this.preview.url
+    // The page itself moves into the tab: nothing reloads, and a page opened
+    // by a site keeps its link to that site.
+    this.preview = null
+    this.previewView = null
+    this.win.contentView.removeChildView(view)
+    if (this.overlay && !this.overlayVisible()) this.win.contentView.removeChildView(this.overlay)
+    const tab = this.insertTab(url, { afterTabId: this.state.activeTabId ?? undefined })
+    tab.title = view.webContents.getTitle() || tab.title
+    this.createView(tab, { view })
+    this.openedByPage.add(tab.id)
+    this.activate(tab.id)
   }
 
   // ───────────────────────────── find in page ─────────────────────────────
@@ -2990,6 +3159,8 @@ export class BrowserShell {
       case 'linkRule.remove':
         this.state.linkRules = (this.state.linkRules ?? []).filter((r) => r.domain !== action.domain)
         return this.emit()
+      case 'popups.menu':
+        return this.popupMenu()
       case 'switcher.pick':
         return this.endSwitcher({ id: String(action.id) })
       case 'switcher.cancel':

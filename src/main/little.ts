@@ -19,6 +19,8 @@ export interface LittleOptions {
   onVisit: (url: string, title: string) => void
   /** Set up context menus etc. for the page, like a normal tab. */
   wirePage: (wc: WebContents) => void
+  /** What to do when the page opens another window. */
+  onWindowOpen: (wc: WebContents) => Parameters<WebContents['setWindowOpenHandler']>[0]
   /**
    * A window a site opened itself (sign-in windows and the like). Its page
    * already exists and is shown as it is: the site that opened it keeps its
@@ -74,11 +76,8 @@ export class LittleWindow {
       this.send()
     })
     wc.on('page-title-updated', (_e, title) => opts.onVisit(wc.getURL(), title))
-    // New-tab links stay in this little window.
-    wc.setWindowOpenHandler(({ url: next }) => {
-      void wc.loadURL(next).catch(() => {})
-      return { action: 'deny' }
-    })
+    // What this page opens gets a window of its own, linked to it (decided by the browser).
+    wc.setWindowOpenHandler(opts.onWindowOpen(wc))
     opts.wirePage(wc)
 
     // The toolbar page's <title> would rename the window; name it after the page instead.

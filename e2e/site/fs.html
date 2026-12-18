@@ -1,0 +1,8 @@
+<!doctype html><title>Video page</title>
+<div id="player" style="width:400px;height:225px;background:#123"><button id="go">Full screen</button></div>
+<iframe id="f" src="/fsframe.html" allowfullscreen width="300" height="120"></iframe>
+<script>
+  document.getElementById('go').onclick = () => document.getElementById('player').requestFullscreen()
+  // A player that listens for keys itself, as most do.
+  addEventListener('keydown', (e) => { window.sawKey = e.key })
+</script>

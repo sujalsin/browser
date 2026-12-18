@@ -10,6 +10,7 @@ import { attachIdentityHeaders } from './identity'
 import { QUARANTINE_ATTRIBUTE, quarantineValue } from '../shared/quarantine'
 import { fromInterface } from './interface-guard'
 import { EngineCheck } from './engine-check'
+import { GESTURE_CHANNEL } from '../shared/window-open'
 import { Updater } from './updater'
 import { SWIPE_CHANNEL, SWIPE_ENABLED_CHANNEL, isSwipeDirection } from '../shared/swipe'
 import { KEY_FILE } from './key-check'
@@ -276,6 +277,8 @@ async function start() {
   app.on('web-contents-created', (_event, wc) => {
     wc.on('before-input-event', (_e, input) => shell?.keyEvent(input))
   })
+  // A real click or key press in a page: what entitles it to open a window.
+  ipcMain.on(GESTURE_CHANNEL, (event) => shell?.noteGesture(event.sender))
   // Two-finger swipe, reported by the page it happened in.
   ipcMain.on(SWIPE_CHANNEL, (event, direction: unknown) => {
     if (shell && isSwipeDirection(direction)) shell.swipe(event.sender, direction)

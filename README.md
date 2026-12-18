@@ -201,7 +201,10 @@ over the page, like Arc.
   ⌃⇧- exits; View → Swap Split Sides.
 - **Peek** — links from pinned tabs and favorites that would open a new tab show in a floating
   preview instead, like Arc (Settings to turn off). ⇧-click any link, or right-click → Open Link in
-  Peek. "Open in New Tab" keeps it; Esc or a click outside closes it.
+  Peek. "Open in New Tab" keeps it (the same page moves into a tab, nothing reloads); Esc or a
+  click outside closes it. A page shown in Peek is the very page the site opened, so payment and
+  sign-in windows still report back to the page that opened them and close when they are done.
+  Windows a site opens with a name or a size, or by sending a form, get a real tab or window.
 - **Little Arc** (⌥⌘N) — a small window for a quick search. Links from other apps open there too
   (Settings to turn off). "Open in Browser" moves the page into the main window.
 - **Boosts** — your own CSS (and optional JavaScript) for a site, in the Library → Boosts.
@@ -406,6 +409,12 @@ trust** (unexpected email links, shady streaming or download sites).
   Settings → Site Permissions). Links that would connect the Mac to a file server or another
   computer (`smb:`, `afp:`, `vnc:`, `ssh:` …) or open local help pages and scripts are refused
   outright, as is anything asked for by content embedded in a page.
+- **Pop-ups nobody asked for are stopped.** A page may open a window only after you clicked or
+  pressed a key in it, as in other browsers. When one is stopped, a small button appears in the
+  address field: it offers the stopped windows and *Always Allow Pop-ups* for that site (also
+  listed, and reset, under Settings → Site Permissions).
+- **A page cannot close a tab you opened and browsed in.** Only windows that a page opened, or a
+  tab that has shown a single page, may close themselves (Chrome's rule).
 - **Links handed over by other apps** are only opened if they are web addresses.
 - **A website cannot grab the window.** Sites written for their own desktop app mark their header
   as a "drag the window" area. Chrome ignores that on ordinary pages; this browser's engine would

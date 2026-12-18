@@ -1,0 +1,10 @@
+<!doctype html><title>Pay portal</title>
+<h1>Payment complete. You can close this window.</h1><button id="more">Receipt</button>
+<script>
+  const q = location.search
+  window.hadOpener = !!window.opener
+  window.born = Math.random()
+  document.getElementById('more').onclick = () => window.open('/pay.html?from=receipt', 'receipt', 'width=400,height=300')
+  try { window.opener && window.opener.postMessage('paid:' + (new URLSearchParams(q).get('from') || ''), '*') } catch {}
+  if (q.includes('close=1')) setTimeout(() => window.close(), 700)
+</script>
