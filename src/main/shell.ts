@@ -922,6 +922,10 @@ export class BrowserShell {
       // linked (window.opener, posted forms, the opener closing it when done).
       return {
         action: 'allow',
+        // The engine's default is to close a page when the page that opened it
+        // closes. A tab is not a child window: it stays when the tab it came
+        // from is closed, or just goes to sleep.
+        outlivesOpener: true,
         createWindow: (options) => {
           const adopted = (options as PopupOptions).webContents
           if (target === 'popup') return this.openPopup(space, options as PopupOptions)
@@ -1517,7 +1521,7 @@ export class BrowserShell {
   private popupsOnly(wc: WebContents, space: Space): Parameters<WebContents['setWindowOpenHandler']>[0] {
     return (details) => {
       if (!this.mayOpenWindow(wc, details.url)) return { action: 'deny' }
-      return { action: 'allow', createWindow: (options) => this.openPopup(space, options as PopupOptions) }
+      return { action: 'allow', outlivesOpener: true, createWindow: (options) => this.openPopup(space, options as PopupOptions) }
     }
   }
 
@@ -2607,7 +2611,7 @@ export class BrowserShell {
       // Whatever the previewed page opens gets a window of its own and stays linked to it.
       wc.setWindowOpenHandler((details) => {
         if (!mine() || !this.mayOpenWindow(wc, details.url)) return { action: 'deny' }
-        return { action: 'allow', createWindow: (options) => this.openPopup(this.spaceOfPartition(this.previewPartition), options as PopupOptions) }
+        return { action: 'allow', outlivesOpener: true, createWindow: (options) => this.openPopup(this.spaceOfPartition(this.previewPartition), options as PopupOptions) }
       })
       attachWebContextMenu(this, wc)
       this.previewView = view

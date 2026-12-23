@@ -62,6 +62,29 @@ app.whenReady().then(async () => {
   await click(pw, 'selfclose'); await sleep(900)
   check('a payment page that closes itself: its Peek goes away, the portal stays', !s.snapshot().preview && !!tabs().find((t) => t.id === portal.id) && s.views.has(portal.id) && (await heard(pw)).endsWith('paid:selfclose'), await heard(pw))
 
+  // ── a tab opened from a link outlives the tab it came from ──
+  const from = s.openTab(A + '/portal.html'); await sleep(1200)
+  await click(s.webContentsForTab(from.id), 'tab')
+  let child = tabs().find((t) => t.id === s.snapshot().activeTabId)
+  const childBorn = await s.webContentsForTab(child.id).executeJavaScript('window.born')
+  check('a link opens in a new tab', child.id !== from.id && child.url.includes('from=tab'))
+  s.closeTab(from.id); await sleep(900)
+  check('closing the tab it was opened from leaves the new tab open, page untouched', !!tabs().find((t) => t.id === child.id) && s.views.has(child.id) && (await s.webContentsForTab(child.id).executeJavaScript('window.born')) === childBorn, JSON.stringify(tabs().map((t) => t.url.replace(A, ''))))
+  // The same when the first tab only goes to sleep.
+  const from2 = s.openTab(A + '/portal.html'); await sleep(1200)
+  await click(s.webContentsForTab(from2.id), 'tab')
+  child = tabs().find((t) => t.id === s.snapshot().activeTabId)
+  s.sleepTab(from2.id); await sleep(900)
+  check('…and so does the first tab going to sleep', !!tabs().find((t) => t.id === child.id) && s.views.has(child.id) && !s.views.has(from2.id))
+  // A payment window stays too when its page's tab sleeps in the background.
+  s.activate(from2.id); await sleep(1200)
+  await click(s.webContentsForTab(from2.id), 'pay')
+  s.activate(child.id); await sleep(300); s.sleepTab(from2.id); await sleep(900)
+  check('a pop-up window is not closed because the tab behind it went to sleep', littles().length === 1)
+  await closeLittles()
+  for (const t of [child.id, from2.id]) s.closeTab(t)
+  s.activate(portal.id); await sleep(400)
+
   // ── windows nobody asked for ──
   const auto = s.openTab(A + '/portal.html?auto'); await sleep(3000)
   const rt = () => s.snapshot().runtime[auto.id]
